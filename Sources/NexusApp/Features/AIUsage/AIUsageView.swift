@@ -16,36 +16,64 @@ struct AIUsageView: View {
     @State private var editingRecord: AIUsageRecord?
     @State private var editingQuota: AIQuota?
     @State private var selection = Set<UUID>()
+    @State private var showHelp = false
 
     private var store: AIUsageStore { container.workspace.ai }
+
+    private func newRecord() -> AIUsageRecord {
+        AIUsageRecord(tool: store.tools.first ?? "", date: .now, provenance: .manualEntry)
+    }
 
     var body: some View {
         let now = Date()
         let tools = store.tools
         Page {
-            Notice(tone: .info, title: L("Where these numbers come from"),
-                   message: L("Every figure carries a source label. Local and manually entered usage never implies how much server-side quota remains; remaining quota is shown only when the provider's own figures were entered as official."))
-            summaryRow(now: now, tools: tools)
-            trendCard(now: now, tools: tools)
-            quotasCard(now: now)
-            recordsCard
+            if store.records.isEmpty && store.quotas.isEmpty {
+                onboarding
+            } else {
+                Notice(tone: .info, title: L("Where these numbers come from"),
+                       message: L("Every figure carries a source label. Local and manually entered usage never implies how much server-side quota remains; remaining quota is shown only when the provider's own figures were entered as official."),
+                       actionTitle: L("Help documentation"), action: { showHelp = true })
+                summaryRow(now: now, tools: tools)
+                trendCard(now: now, tools: tools)
+                quotasCard(now: now)
+                recordsCard
+            }
         }
         .navigationTitle(L("AI Usage"))
         .navigationSubtitle(L("%@ tools tracked", tools.count))
         .toolbar {
             ModeToolbarBadge()
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
+                    .help(L("Help documentation"))
                 Button { importCSV() } label: { Label(L("Import CSV…"), systemImage: "square.and.arrow.down") }
                     .help(L("Import usage records from a CSV file you choose"))
                 Menu {
-                    Button(L("Usage Record…")) { editingRecord = AIUsageRecord(tool: tools.first ?? "", date: .now, provenance: .manualEntry) }
+                    Button(L("Usage Record…")) { editingRecord = newRecord() }
                     Button(L("Quota…")) { editingQuota = AIQuota(tool: tools.first ?? "", label: "", provenance: .manualEntry) }
                 } label: { Label(L("Add"), systemImage: "plus") }
             }
         }
         .sheet(item: $editingRecord) { r in AIRecordEditor(record: r, isNew: !store.records.contains { $0.id == r.id }) }
         .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !store.quotas.contains { $0.id == q.id }) }
-        .onChange(of: router.newItemRequest) { editingRecord = AIUsageRecord(tool: tools.first ?? "", date: .now, provenance: .manualEntry) }
+        .sheet(isPresented: $showHelp) { AIUsageHelpView() }
+        .onChange(of: router.newItemRequest) { editingRecord = newRecord() }
+    }
+
+    /// Empty page: no invented numbers, just the ways to start and the help documentation.
+    private var onboarding: some View {
+        Card {
+            EmptyStateView(symbol: "sparkles", title: L("No AI usage recorded yet"),
+                           message: L("NEXUS does not invent usage. Add your first record by hand, import a CSV you exported from a provider, or track a plan's quota. Read the help documentation first to choose the right source for each number.")) {
+                HStack(spacing: 8) {
+                    Button(L("Add Record…")) { editingRecord = newRecord() }.buttonStyle(.borderedProminent)
+                    Button(L("Import CSV…")) { importCSV() }
+                    Button(L("Add Quota…")) { editingQuota = AIQuota(tool: "", label: "", provenance: .manualEntry) }
+                }
+                Button(L("Help documentation")) { showHelp = true }.buttonStyle(.link)
+            }
+        }
     }
 
     private func importCSV() {
@@ -249,9 +277,11 @@ struct AIRecordEditor: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
+    @State private var showHelp = false
 
     var body: some View {
         VStack(spacing: 0) {
+            AIHelpReminder(onOpen: { showHelp = true })
             Form {
                 TextField(L("Tool"), text: $record.tool, prompt: Text(L("e.g. Assistant A")))
                 DatePicker(L("Date"), selection: $record.date)
@@ -264,6 +294,7 @@ struct AIRecordEditor: View {
                 }
                 Text(record.provenance.explanation).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                 TextField(L("Note"), text: $record.note)
+                Text(L("Leave unknown fields empty; empty means unknown, not zero.")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
             .formStyle(.grouped)
             if let error { Text(error).foregroundStyle(NX.critical).font(NX.Font.callout).padding(.horizontal, 20) }
@@ -277,7 +308,8 @@ struct AIRecordEditor: View {
             }
             .padding(16)
         }
-        .frame(width: 460, height: 520)
+        .frame(width: 480, height: 640)
+        .sheet(isPresented: $showHelp) { AIUsageHelpView() }
     }
 }
 
@@ -291,6 +323,7 @@ struct AIQuotaEditor: View {
     @State private var weekday = 2
     @State private var day = 1
     @State private var error: String?
+    @State private var showHelp = false
 
     init(quota: AIQuota, isNew: Bool) {
         _quota = State(initialValue: quota)
@@ -336,6 +369,7 @@ struct AIQuotaEditor: View {
             if let error { Text(error).foregroundStyle(NX.critical).font(NX.Font.callout).padding(.horizontal, 20) }
             HStack {
                 if !isNew { Button(L("Delete"), role: .destructive) { container.workspace.ai.deleteQuota(quota.id); dismiss() } }
+                Button(L("Help documentation")) { showHelp = true }.buttonStyle(.link)
                 Spacer()
                 Button(L("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(isNew ? L("Add Quota") : L("Save")) { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
@@ -343,6 +377,7 @@ struct AIQuotaEditor: View {
             .padding(16)
         }
         .frame(width: 480, height: 600)
+        .sheet(isPresented: $showHelp) { AIUsageHelpView() }
     }
 
     private func save() {

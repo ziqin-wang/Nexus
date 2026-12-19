@@ -9,6 +9,9 @@ struct SSHView: View {
     @State private var editing: SSHHost?
     @State private var confirmDelete: SSHHost?
     @State private var simulatedCommand: String?
+    @State private var importResult: SSHConfigParseResult?
+    @State private var showLiveOnly = false
+    @State private var importError: String?
 
     private var store: SSHStore { container.workspace.ssh }
 
@@ -48,8 +51,11 @@ struct SSHView: View {
         .toolbar {
             ModeToolbarBadge()
             ToolbarItem(placement: .primaryAction) {
-                Button { editing = SSHHost(name: "", host: "", username: "") } label: { Label(L("Add Host"), systemImage: "plus") }
-                    .help(L("Add host (⌘N)"))
+                Menu {
+                    Button(L("Add Host…")) { editing = SSHHost(name: "", host: "", username: "") }
+                    Button(L("Import from SSH Config…")) { startImport() }
+                } label: { Label(L("Add Host"), systemImage: "plus") }
+                .help(L("Add a host manually, or import Host entries from an ssh_config file you choose"))
             }
         }
         .sheet(item: $editing) { h in SSHHostEditor(host: h, isNew: !store.hosts.contains { $0.id == h.id }) }
@@ -62,7 +68,39 @@ struct SSHView: View {
         } message: {
             Text(L("No connection was made. In Live mode, NEXUS would open Terminal and run:\n\n%@", simulatedCommand ?? ""))
         }
+        .sheet(isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
+            if let r = importResult { SSHConfigImportSheet(result: r) }
+        }
+        .alert(L("Import is available in Live mode"), isPresented: $showLiveOnly) {
+            Button(L("OK"), role: .cancel) {}
+        } message: {
+            Text(L("Simulation mode only contains fictional machines. To keep real hosts separate from demo data, enable Live mode in Settings first, then import your ssh_config."))
+        }
+        .alert(L("Import failed"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+            Button(L("OK")) {}
+        } message: { Text(importError ?? "") }
         .onChange(of: router.newItemRequest) { editing = SSHHost(name: "", host: "", username: "") }
+    }
+
+    /// User-initiated only: the user picks the file; NEXUS reads it once, here, and keeps nothing but
+    /// the selected Host entries' names, addresses, users, ports and key paths.
+    private func startImport() {
+        guard container.mode == .live else { showLiveOnly = true; return }
+        let panel = NSOpenPanel()
+        panel.title = L("Choose an ssh_config file")
+        panel.message = L("Only Host, HostName, User, Port and IdentityFile are read. Proxy and forwarding settings are not stored.")
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh", isDirectory: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            guard data.count <= SSHConfigParser.maxBytes else { throw ValidationError.outOfRange("File size") }
+            importResult = SSHConfigParser.parse(String(decoding: data, as: UTF8.self))
+        } catch {
+            importError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
     }
 
     private func connect(_ h: SSHHost) {
@@ -134,7 +172,7 @@ struct SSHHostRow: View {
                     Text(host.name).font(NX.Font.bodyMedium).lineLimit(1)
                     if host.isFavorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(NX.warning) }
                 }
-                Text("\(host.username)@\(host.host)").font(NX.Font.monoSmall).foregroundStyle(NX.textSecondary).lineLimit(1)
+                Text("\(host.configName) · \(host.username)@\(host.host)").font(NX.Font.monoSmall).foregroundStyle(NX.textSecondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 4)
             SSHHostStatus(host: host, compact: true)
@@ -154,7 +192,8 @@ struct SSHHostStatus: View {
     @Environment(AppContainer.self) private var container
 
     var body: some View {
-        let match = container.workspace.servers.servers.first { $0.host == host.host && $0.port == host.port }
+        let servers = container.workspace.servers.servers
+        let match = servers.first { $0.sshAlias == host.configName } ?? servers.first { $0.host == host.host && $0.port == host.port }
         if let match, let rt = container.workspace.servers.runtime[match.id], match.monitoringEnabled {
             ServerStateBadge(state: rt.state, compact: compact)
                 .help(L("Status from server monitoring of “%@”", match.name))
@@ -171,6 +210,7 @@ struct SSHHostDetail: View {
     var onEdit: () -> Void
     var onDelete: () -> Void
     @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
     @Environment(ToastCenter.self) private var toasts
 
     var body: some View {
@@ -206,7 +246,13 @@ struct SSHHostDetail: View {
                 VStack(alignment: .leading, spacing: 0) {
                     CardHeader(L("Connection"), symbol: "network")
                         .padding(.bottom, NX.Space.s)
-                    KeyValueRow(L("Host")) { Text(host.host).font(NX.Font.mono).textSelection(.enabled) }
+                    KeyValueRow(L("SSH config name (Host)")) {
+                        HStack(spacing: 6) {
+                            if host.connectViaAlias == true { TagChip(text: L("from ssh_config")) }
+                            Text(host.configName).font(NX.Font.mono).textSelection(.enabled)
+                        }
+                    }
+                    KeyValueRow(L("HostName")) { Text(host.host).font(NX.Font.mono).textSelection(.enabled) }
                     KeyValueRow(L("Port"), "\(host.port)")
                     KeyValueRow(L("User")) { Text(host.username).font(NX.Font.mono) }
                     KeyValueRow(L("Identity file")) {
@@ -231,6 +277,34 @@ struct SSHHostDetail: View {
                         .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
                     Text(L("Every field is validated and passed as a separate argument, so host names cannot inject shell commands. The key file is only referenced, never read."))
                         .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: NX.Space.s) {
+                    let snippet = SSHCommandBuilder.configSnippet(for: host)
+                    CardHeader(L("ssh_config entry"), symbol: "doc.text") {
+                        Button(L("Copy")) { Pasteboard.copy(snippet); toasts.show(L("Copied")) }.controlSize(.small)
+                    }
+                    Text(snippet)
+                        .font(NX.Font.mono)
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
+                    Text(host.connectViaAlias == true
+                         ? L("Imported from your ssh_config. “Connect in Terminal” runs ssh with this name, so your own configuration applies.")
+                         : L("How this host would look in an ssh_config file. NEXUS never writes to ~/.ssh/config."))
+                        .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                    let linked = container.workspace.servers.servers.filter { $0.sshAlias == host.configName }
+                    if !linked.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(L("Monitored as")).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
+                            ForEach(linked) { s in
+                                Button(s.name) { router.openServer(s.id) }.buttonStyle(.link).font(NX.Font.caption)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -279,7 +353,9 @@ struct SSHHostEditor: View {
             Form {
                 Section(L("Host")) {
                     TextField(L("Name"), text: $host.name, prompt: Text(L("Server Delta")))
-                    TextField(L("Host"), text: $host.host, prompt: Text(L("hostname, IPv4 or IPv6")))
+                    TextField(L("SSH config name (Host)"), text: Binding(get: { host.alias ?? "" }, set: { host.alias = $0.isEmpty ? nil : $0 }),
+                              prompt: Text(InputValidator.suggestedAlias(from: host.name.isEmpty ? "server-delta" : host.name)))
+                    TextField(L("HostName"), text: $host.host, prompt: Text(L("hostname, IPv4 or IPv6")))
                     TextField(L("Port"), value: $host.port, format: .number.grouping(.never))
                     TextField(L("Username"), text: $host.username)
                     HStack {

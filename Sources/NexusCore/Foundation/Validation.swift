@@ -156,6 +156,27 @@ public enum InputValidator {
         }
     }
 
+    /// An ssh_config `Host` alias: letters, digits, '.', '_' and '-', not starting with '-'.
+    public static func sshAlias(_ raw: String) throws -> String {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { throw ValidationError.empty("SSH config name") }
+        guard s.count <= 64 else { throw ValidationError.tooLong("SSH config name", 64) }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        guard !s.hasPrefix("-"), s.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { throw ValidationError.forbiddenCharacters("SSH config name") }
+        return s
+    }
+
+    /// Lower-case alias derived from a display name ("Server Alpha" → "server-alpha").
+    public static func suggestedAlias(from name: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-")
+        var out = ""
+        for scalar in name.lowercased().unicodeScalars {
+            if allowed.contains(scalar) { out.unicodeScalars.append(scalar) } else if !out.hasSuffix("-") { out.append("-") }
+        }
+        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return trimmed.isEmpty ? "host" : String(trimmed.prefix(64))
+    }
+
     public static func containsShellMetacharacters(_ s: String) -> Bool {
         s.unicodeScalars.contains { shellMeta.contains($0) }
     }

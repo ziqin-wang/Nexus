@@ -34,6 +34,8 @@ public struct ServerConfig: Codable, Identifiable, Sendable, Hashable {
     public var gpuIdleMinutes: Double
     public var notes: String
     public var createdAt: Date
+    /// ssh_config `Host` name of the SSH host this server corresponds to (links Servers ↔ SSH).
+    public var sshAlias: String?
 
     public init(id: UUID = UUID(), name: String, host: String, port: Int = 22, username: String, auth: SSHAuthMethod = .agent, pollInterval: TimeInterval = 30, tags: [String] = [], monitoringEnabled: Bool = false, collectGPU: Bool = true, allowProcessList: Bool = false, gpuMemoryAlertThreshold: Double = 0.92, gpuIdleUtilizationThreshold: Double = 5, gpuIdleMinutes: Double = 10, notes: String = "", createdAt: Date = Date()) {
         self.id = id
@@ -68,6 +70,11 @@ public struct ServerConfig: Codable, Identifiable, Sendable, Hashable {
         guard (0.1...1).contains(gpuMemoryAlertThreshold) else { throw ValidationError.outOfRange("VRAM threshold") }
         copy.tags = try tags.map(InputValidator.tag)
         copy.notes = try InputValidator.optionalText(notes, field: "Notes")
+        if let a = sshAlias, !a.trimmingCharacters(in: .whitespaces).isEmpty {
+            copy.sshAlias = try InputValidator.sshAlias(a)
+        } else {
+            copy.sshAlias = nil
+        }
         return copy
     }
 }

@@ -138,7 +138,7 @@ struct GeneralSettings: View {
         .sheet(isPresented: $showLiveSheet) { LiveModeSheet() }
         .confirmationDialog(L("Reset simulation data?"), isPresented: $confirmReset) {
             Button(L("Reset"), role: .destructive) { Task { try? await container.resetSimulationData(); toasts.show(L("Simulation data restored")) } }
-        } message: { Text(L("Restores the fictional servers, topology, subscriptions and experiments. Live data is not affected.")) }
+        } message: { Text(L("Restores the fictional servers, SSH hosts, topology and experiments. AI usage and subscriptions are cleared, since they only hold your own records. Live data is not affected.")) }
     }
 }
 

@@ -15,11 +15,13 @@ public final class Workspace {
     public let subscriptions: SubscriptionStore
     public let ai: AIUsageStore
     public let research: ResearchStore
+    private let directory: DataDirectory
 
     init(mode: AppMode, directory: DataDirectory, writer: DocumentWriter, gate: LiveAccessGate, secrets: SecretStore,
          dispatcher: NotificationDispatcher, launcher: TerminalLauncher?, clock: NexusClock, inMemoryHistory: Bool,
          settings: @escaping @MainActor () -> AppSettings) {
         self.mode = mode
+        self.directory = directory
         let simulated = mode == .simulation
         let files = JSONFileStore(directory: directory.workspace(mode))
         history = HistoryStore(url: inMemoryHistory ? nil : directory.workspace(mode).appendingPathComponent("history.sqlite"))
@@ -47,10 +49,29 @@ public final class Workspace {
         servers.load(seed: seed ? SeedData.servers(now: now) : nil)
         network.load(seedTopology: seed ? SeedData.topology() : nil, seedProbes: seed ? SeedData.probes() : nil)
         ssh.load(seed: seed ? SeedData.sshHosts(now: now) : nil)
-        subscriptions.load(seed: seed ? SeedData.subscriptions(now: now) : nil)
-        ai.load(seedRecords: seed ? SeedData.aiRecords(now: now) : nil, seedQuotas: seed ? SeedData.aiQuotas(now: now) : nil)
+        // AI usage and subscriptions are personal records: never seeded, in either mode.
+        subscriptions.load(seed: nil)
+        ai.load(seedRecords: nil, seedQuotas: nil)
         research.load(seed: seed ? SeedData.research(now: now) : nil)
+        if seed { migrateSimulationSeed() }
         await events.load()
+    }
+
+    /// One-time cleanup for Simulation workspaces created by an older seed: removes exactly the
+    /// items that seed generated (simulated AI records/quotas, the demo subscriptions).
+    private func migrateSimulationSeed() {
+        let marker = JSONFileStore(directory: directory.workspace(.simulation))
+        let stored = (try? marker.load([String: Int].self, "seed-version.json"))?["version"] ?? 1
+        guard stored < SeedData.version else { return }
+        ai.removeSimulated()
+        subscriptions.removeMatching(SeedData.legacySubscriptionSignatures, signature: SeedData.signature)
+        for h in ssh.hosts where h.alias == nil {
+            if let a = SeedData.hostAliases[h.host] { var c = h; c.alias = a; try? ssh.upsert(c) }
+        }
+        for s in servers.servers where s.sshAlias == nil {
+            if let a = SeedData.serverAliases[s.id] { var c = s; c.sshAlias = a; try? servers.upsert(c) }
+        }
+        if let data = try? marker.encode(["version": SeedData.version]) { try? marker.write(data, "seed-version.json") }
     }
 
     func start(modules: AppSettings) {
@@ -202,7 +223,7 @@ public final class AppContainer {
         workspace.stop()
         await writer.flush()
         let ws = directory.workspace(.simulation)
-        for name in ["servers.json", "topology.json", "probes.json", "ssh-hosts.json", "subscriptions.json", "ai-usage.json", "ai-quotas.json", "research.json"] {
+        for name in ["servers.json", "topology.json", "probes.json", "ssh-hosts.json", "subscriptions.json", "ai-usage.json", "ai-quotas.json", "research.json", "seed-version.json"] {
             try? FileManager.default.removeItem(at: ws.appendingPathComponent(name))
         }
         await workspace.history.eraseAll()

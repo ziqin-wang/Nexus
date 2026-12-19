@@ -4,7 +4,7 @@ import Foundation
 /// TLD or RFC 5737 / RFC 3849 documentation addresses, so nothing here can reach a real system.
 public enum SeedData {
     public static func servers(now: Date) -> [ServerConfig] {
-        [
+        let list = [
             ServerConfig(id: SimulatedFleet.alphaID, name: "Server Alpha", host: "alpha.nexus.test", username: "researcher", pollInterval: 10,
                          tags: ["training", "a100"], monitoringEnabled: true, allowProcessList: true, notes: L("Simulated 4× GPU training node."), createdAt: now.addingTimeInterval(-86_400 * 40)),
             ServerConfig(id: SimulatedFleet.betaID, name: "Server Beta", host: "beta.nexus.test", username: "researcher", pollInterval: 10,
@@ -13,20 +13,28 @@ public enum SeedData {
                          tags: ["h100", "shared"], monitoringEnabled: true, allowProcessList: false, gpuMemoryAlertThreshold: 0.93,
                          notes: L("Simulated 8× GPU node with a periodic outage."), createdAt: now.addingTimeInterval(-86_400 * 9)),
         ]
+        return list.map { var s = $0; s.sshAlias = serverAliases[s.id]; return s }
     }
 
     public static func sshHosts(now: Date) -> [SSHHost] {
         [
             SSHHost(name: "Server Alpha", host: "alpha.nexus.test", username: "researcher", group: "Compute", tags: ["gpu"], isFavorite: true,
-                    lastConnectedAt: now.addingTimeInterval(-3_600 * 2), connectCount: 41),
+                    lastConnectedAt: now.addingTimeInterval(-3_600 * 2), connectCount: 41, alias: "alpha"),
             SSHHost(name: "Server Beta", host: "beta.nexus.test", username: "researcher", group: "Compute", tags: ["gpu"],
-                    lastConnectedAt: now.addingTimeInterval(-86_400), connectCount: 12),
+                    lastConnectedAt: now.addingTimeInterval(-86_400), connectCount: 12, alias: "beta"),
             SSHHost(name: "Server Gamma", host: "gamma.nexus.test", port: 2222, username: "researcher", identityFile: "/Users/example/.ssh/id_example",
-                    group: "Compute", tags: ["gpu", "shared"], isFavorite: true, lastConnectedAt: now.addingTimeInterval(-600), connectCount: 87),
-            SSHHost(name: "Node C", host: "198.51.100.30", username: "ops", group: "Network", tags: ["relay"], connectCount: 3),
-            SSHHost(name: "Lab Workstation", host: "2001:db8::42", port: 22, username: "student", group: "Lab", notes: L("Fictional IPv6 host.")),
+                    group: "Compute", tags: ["gpu", "shared"], isFavorite: true, lastConnectedAt: now.addingTimeInterval(-600), connectCount: 87, alias: "gamma"),
+            SSHHost(name: "Node C", host: "198.51.100.30", username: "ops", group: "Network", tags: ["relay"], connectCount: 3, alias: "node-c"),
+            SSHHost(name: "Lab Workstation", host: "2001:db8::42", port: 22, username: "student", group: "Lab", notes: L("Fictional IPv6 host."), alias: "lab-ws"),
         ]
     }
+
+    /// ssh_config `Host` names of the fictional machines. They exist only in Simulation mode
+    /// and do not correspond to any entry in a real ssh_config.
+    public static let serverAliases: [UUID: String] = [SimulatedFleet.alphaID: "alpha", SimulatedFleet.betaID: "beta", SimulatedFleet.gammaID: "gamma"]
+    public static let hostAliases: [String: String] = [
+        "alpha.nexus.test": "alpha", "beta.nexus.test": "beta", "gamma.nexus.test": "gamma", "198.51.100.30": "node-c", "2001:db8::42": "lab-ws",
+    ]
 
     public static let nodeA = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000A")!
     public static let nodeB = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000B")!
@@ -82,64 +90,18 @@ public enum SeedData {
         calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: now)) ?? now
     }
 
-    public static func subscriptions(now: Date) -> [Subscription] {
-        let cal = Calendar.current
-        func months(_ m: Int) -> Date { cal.date(byAdding: .month, value: m, to: cal.startOfDay(for: now)) ?? now }
-        return [
-            Subscription(name: "Cloud Notebook Pro", symbol: "book.closed", tint: .blue, plan: "Pro", price: 20, currency: "USD", cycle: .monthly, category: "AI & Research",
-                         startDate: months(-14), nextRenewal: date(now, days: 2), paymentNote: L("Card ending •• 00 (fictional)"), reminderDays: [3, 1],
-                         priceHistory: [PricePoint(date: months(-14), amount: 16), PricePoint(date: months(-5), amount: 20)]),
-            Subscription(name: "Code Assistant", symbol: "chevron.left.forwardslash.chevron.right", tint: .violet, plan: "Individual", price: 10, currency: "USD", cycle: .monthly,
-                         category: "Development", startDate: months(-20), nextRenewal: date(now, days: 9)),
-            Subscription(name: "Vector Design Suite", symbol: "paintbrush.pointed", tint: .magenta, plan: "Annual", price: 699, currency: "CNY", cycle: .yearly,
-                         category: "Design", startDate: months(-11), nextRenewal: date(now, days: 24), reminderDays: [14, 3]),
-            Subscription(name: "Object Storage", symbol: "externaldrive.connected.to.line.below", tint: .aqua, plan: "2 TB", price: 9.99, currency: "USD", cycle: .monthly,
-                         category: "Infrastructure", startDate: months(-30), nextRenewal: date(now, days: 15),
-                         priceHistory: [PricePoint(date: months(-30), amount: 7.99), PricePoint(date: months(-12), amount: 9.99)]),
-            Subscription(name: "Reference Manager", symbol: "books.vertical", tint: .green, plan: "Scholar", price: 30, currency: "EUR", cycle: .yearly,
-                         category: "AI & Research", startDate: months(-6), nextRenewal: months(6)),
-            Subscription(name: "VPS Hosting", symbol: "server.rack", tint: .orange, plan: "4 vCPU", price: 48, currency: "USD", cycle: .quarterly,
-                         category: "Infrastructure", startDate: months(-9), nextRenewal: date(now, days: 33), paymentNote: L("Fictional provider")),
-            Subscription(name: "Music Streaming", symbol: "music.note", tint: .red, plan: "Student", price: 5, currency: "CNY", cycle: .monthly,
-                         category: "Personal", startDate: months(-26), nextRenewal: date(now, days: 5), autoRenew: true),
-            Subscription(name: "Domain Name", symbol: "globe", tint: .yellow, plan: "1 domain", price: 72, currency: "CNY", cycle: .yearly,
-                         category: "Infrastructure", startDate: months(-23), nextRenewal: date(now, days: 41), autoRenew: false, reminderDays: [30, 7]),
-        ]
-    }
+    /// Version of the simulation seed. v2 stopped seeding AI usage and subscriptions:
+    /// those modules hold personal records, so they start empty instead of showing invented numbers.
+    public static let version = 2
 
-    public static let aiTools = ["Assistant A", "Assistant B", "Code Model C"]
+    /// Name|currency|price of the subscriptions that v1 seeded, used to remove exactly those items
+    /// from existing Simulation workspaces without touching anything the user entered.
+    public static let legacySubscriptionSignatures: Set<String> = [
+        "Cloud Notebook Pro|USD|20", "Code Assistant|USD|10", "Vector Design Suite|CNY|699", "Object Storage|USD|9.99",
+        "Reference Manager|EUR|30", "VPS Hosting|USD|48", "Music Streaming|CNY|5", "Domain Name|CNY|72",
+    ]
 
-    public static func aiRecords(now: Date) -> [AIUsageRecord] {
-        let cal = Calendar.current
-        var records: [AIUsageRecord] = []
-        for d in 0..<42 {
-            let day = date(now, days: -d)
-            let weekday = cal.component(.weekday, from: day)
-            let weekend = weekday == 1 || weekday == 7
-            for (i, tool) in aiTools.enumerated() {
-                let seed = Noise.seed(tool)
-                let base = [42_000.0, 18_000.0, 95_000.0][i] * (weekend ? 0.35 : 1)
-                let v = base * (0.55 + Noise.fractal(seed, Double(d) / 3) * 0.9)
-                guard v > 2_500 else { continue }
-                let provenance: DataProvenance = .simulated
-                records.append(AIUsageRecord(tool: tool, date: day.addingTimeInterval(3_600 * 14), requests: Int(v / [900.0, 1_100.0, 2_400.0][i]),
-                                             inputTokens: Int(v * 0.72), outputTokens: Int(v * 0.28), activeMinutes: (v / 1_400).rounded(),
-                                             provenance: provenance))
-            }
-        }
-        return records
-    }
-
-    public static func aiQuotas(now: Date) -> [AIQuota] {
-        [
-            AIQuota(tool: "Assistant A", label: L("Messages per 5-hour window"), unit: L("messages"), limit: 45, used: nil, provenance: .simulated,
-                    reset: .daily(hour: 3, minute: 0), note: L("Limit entered by you; usage unknown.")),
-            AIQuota(tool: "Code Model C", label: L("Monthly premium requests"), unit: L("requests"), limit: 300, used: 182, provenance: .simulated,
-                    reset: .monthly(day: 1), updatedAt: now.addingTimeInterval(-7_200)),
-            AIQuota(tool: "Assistant B", label: L("Weekly usage"), unit: L("hours"), limit: nil, used: 6.5, provenance: .simulated,
-                    reset: .weekly(weekday: 2, hour: 9)),
-        ]
-    }
+    public static func signature(_ s: Subscription) -> String { "\(s.name)|\(s.currency)|\(s.price)" }
 
     public static func research(now: Date) -> [ResearchTask] {
         [

@@ -197,6 +197,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var exchangeRates: ExchangeRates
     public var networkScenario: NetworkScenario
     public var language: AppLanguage
+    /// The user chose “Don't remind me again” for the AI usage help reminder.
+    public var aiHelpDismissed: Bool
 
     public static let defaultDashboard: [DashboardCardConfig] = [
         .init(card: .health), .init(card: .vitals), .init(card: .attention), .init(card: .fleet),
@@ -221,11 +223,12 @@ public struct AppSettings: Codable, Sendable, Equatable {
         exchangeRates = ExchangeRates()
         networkScenario = .allHealthy
         language = AppLanguage.systemDefault
+        aiHelpDismissed = false
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, mode, liveModeConfirmedAt, appearance, disabledModules, refresh, retention, notifications
-        case menuBarItems, showMenuBarExtra, dashboardCards, privacy, localAlerts, exchangeRates, networkScenario, language
+        case menuBarItems, showMenuBarExtra, dashboardCards, privacy, localAlerts, exchangeRates, networkScenario, language, aiHelpDismissed
     }
 
     /// Tolerant decoding: unknown or missing keys fall back to defaults so old files keep working.
@@ -252,6 +255,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         exchangeRates = (try? c.decodeIfPresent(ExchangeRates.self, forKey: .exchangeRates)) ?? d.exchangeRates
         networkScenario = (try? c.decodeIfPresent(NetworkScenario.self, forKey: .networkScenario)) ?? d.networkScenario
         language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? d.language
+        aiHelpDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .aiHelpDismissed)) ?? d.aiHelpDismissed
         // Live mode is never restored without a recorded confirmation.
         if mode == .live && liveModeConfirmedAt == nil { mode = .simulation }
     }

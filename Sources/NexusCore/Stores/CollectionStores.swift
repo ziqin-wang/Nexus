@@ -103,6 +103,26 @@ public final class SSHStore {
         hosts = list
         doc.save(hosts)
     }
+
+    public func host(alias: String) -> SSHHost? { hosts.first { $0.configName == alias } }
+
+    /// Adds hosts chosen from an ssh_config the user picked. Only allowed in Live mode, so real
+    /// machines never mix with the fictional Simulation workspace. Existing aliases are skipped.
+    public func importEntries(_ entries: [SSHConfigEntry], defaultUser: String) throws -> (added: [SSHHost], skipped: [String]) {
+        try gate.authorize(.terminalLaunch)
+        var added: [SSHHost] = []
+        var skipped: [String] = []
+        for e in entries {
+            guard host(alias: e.alias) == nil else { skipped.append(e.alias); continue }
+            let candidate = SSHHost(name: e.alias, host: e.hostName ?? e.alias, port: e.port ?? 22, username: e.user ?? defaultUser,
+                                    identityFile: e.identityFile, group: "SSH config", alias: e.alias, connectViaAlias: true)
+            guard let valid = try? candidate.validated() else { skipped.append(e.alias); continue }
+            hosts.append(valid)
+            added.append(valid)
+        }
+        if !added.isEmpty { doc.save(hosts) }
+        return (added, skipped)
+    }
 }
 
 // MARK: - Subscriptions
@@ -146,6 +166,13 @@ public final class SubscriptionStore {
     public func replaceAll(_ list: [Subscription]) {
         subscriptions = list
         doc.save(subscriptions)
+    }
+
+    /// Removes subscriptions whose signature is in `signatures` (used to drop old demo data).
+    public func removeMatching(_ signatures: Set<String>, signature: (Subscription) -> String) {
+        let before = subscriptions.count
+        subscriptions.removeAll { signatures.contains(signature($0)) }
+        if subscriptions.count != before { doc.save(subscriptions) }
     }
 
     public var categories: [String] { Array(Set(subscriptions.map(\.category))).sorted() }
@@ -240,6 +267,16 @@ public final class AIUsageStore {
         records.append(contentsOf: parsed.records)
         recordDoc.save(records)
         return (parsed.records.count, parsed.skipped)
+    }
+
+    /// Removes records and quotas whose provenance is `.simulated`. Users cannot enter that
+    /// provenance, so only generated demo data is affected.
+    public func removeSimulated() {
+        let r = records.count, q = quotas.count
+        records.removeAll { $0.provenance == .simulated }
+        quotas.removeAll { $0.provenance == .simulated }
+        if records.count != r { recordDoc.save(records) }
+        if quotas.count != q { quotaDoc.save(quotas) }
     }
 
     public func replaceAll(records r: [AIUsageRecord], quotas q: [AIQuota]) {

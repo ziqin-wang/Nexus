@@ -85,7 +85,12 @@ struct ServerListItem: View {
         let snap = runtime.state.isOnline ? runtime.latest : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(server.name).font(NX.Font.bodyMedium).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(server.name).font(NX.Font.bodyMedium).lineLimit(1)
+                    if let alias = server.sshAlias {
+                        Text("Host \(alias)").font(NX.Font.monoSmall).foregroundStyle(NX.textTertiary).lineLimit(1)
+                    }
+                }
                 Spacer()
                 ServerStateBadge(state: runtime.state, compact: true)
             }
@@ -187,6 +192,16 @@ struct ServerDetail: View {
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Text("·").foregroundStyle(NX.textTertiary)
                     Text(server.auth.title).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+                    if let alias = server.sshAlias {
+                        Button {
+                            if let h = container.workspace.ssh.host(alias: alias) { router.selectedHost = h.id }
+                            router.open(.ssh)
+                        } label: {
+                            Label("Host \(alias)", systemImage: "terminal").font(NX.Font.callout)
+                        }
+                        .buttonStyle(.link)
+                        .help(L("ssh_config name of this server; opens it in SSH"))
+                    }
                     ForEach(server.tags, id: \.self) { TagChip(text: $0) }
                 }
                 HStack(spacing: NX.Space.m) {
@@ -473,7 +488,20 @@ struct ServerEditor: View {
             Form {
                 Section {
                     TextField(L("Name"), text: $server.name, prompt: Text(L("Server Delta")))
-                    TextField(L("Host"), text: $server.host, prompt: Text(L("hostname, IPv4 or IPv6")))
+                    Picker(L("SSH host (ssh_config name)"), selection: Binding(get: { server.sshAlias ?? "" }, set: { alias in
+                        server.sshAlias = alias.isEmpty ? nil : alias
+                        if let h = container.workspace.ssh.host(alias: alias) {
+                            if server.host.isEmpty { server.host = h.host }
+                            if server.username.isEmpty { server.username = h.username }
+                            server.port = h.port
+                            if let key = h.identityFile, keyPath.isEmpty { keyPath = key; useKey = true }
+                            if server.name.isEmpty { server.name = h.name }
+                        }
+                    })) {
+                        Text(L("None")).tag("")
+                        ForEach(container.workspace.ssh.hosts) { h in Text("\(h.configName) — \(h.name)").tag(h.configName) }
+                    }
+                    TextField(L("HostName"), text: $server.host, prompt: Text(L("hostname, IPv4 or IPv6")))
                     TextField(L("Port"), value: $server.port, format: .number.grouping(.never))
                     TextField(L("Username"), text: $server.username)
                 } header: { Text(L("Connection")) }

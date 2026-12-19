@@ -15,8 +15,16 @@ public struct SSHHost: Codable, Identifiable, Sendable, Hashable {
     public var lastConnectedAt: Date?
     public var connectCount: Int
     public var createdAt: Date
+    /// The `Host` name this machine has (or would have) in an ssh_config file.
+    public var alias: String?
+    /// Imported from the user's ssh_config: Terminal connects with `ssh <alias>`, so the user's own
+    /// configuration (jump hosts, keys) applies. NEXUS itself never reads that file afterwards.
+    public var connectViaAlias: Bool?
 
-    public init(id: UUID = UUID(), name: String, host: String, port: Int = 22, username: String, identityFile: String? = nil, group: String = "General", tags: [String] = [], isFavorite: Bool = false, notes: String = "", lastConnectedAt: Date? = nil, connectCount: Int = 0, createdAt: Date = Date()) {
+    /// Effective ssh_config name: the stored alias, or one derived from the display name.
+    public var configName: String { alias.flatMap { $0.isEmpty ? nil : $0 } ?? InputValidator.suggestedAlias(from: name) }
+
+    public init(id: UUID = UUID(), name: String, host: String, port: Int = 22, username: String, identityFile: String? = nil, group: String = "General", tags: [String] = [], isFavorite: Bool = false, notes: String = "", lastConnectedAt: Date? = nil, connectCount: Int = 0, createdAt: Date = Date(), alias: String? = nil, connectViaAlias: Bool? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -30,6 +38,8 @@ public struct SSHHost: Codable, Identifiable, Sendable, Hashable {
         self.lastConnectedAt = lastConnectedAt
         self.connectCount = connectCount
         self.createdAt = createdAt
+        self.alias = alias
+        self.connectViaAlias = connectViaAlias
     }
 
     public func validated() throws -> SSHHost {
@@ -47,6 +57,12 @@ public struct SSHHost: Codable, Identifiable, Sendable, Hashable {
         copy.group = g.isEmpty ? "General" : try InputValidator.displayName(g, field: "Group", maxLength: 40)
         copy.tags = try tags.map(InputValidator.tag)
         copy.notes = try InputValidator.optionalText(notes, field: "Notes")
+        if let a = alias, !a.trimmingCharacters(in: .whitespaces).isEmpty {
+            copy.alias = try InputValidator.sshAlias(a)
+        } else {
+            copy.alias = nil
+            copy.connectViaAlias = nil
+        }
         return copy
     }
 }
@@ -63,6 +79,9 @@ public enum TerminalLaunchRequest: Sendable, Equatable {
 public enum SSHCommandBuilder {
     public static func arguments(for host: SSHHost) throws -> [String] {
         let h = try host.validated()
+        if h.connectViaAlias == true, let alias = h.alias {
+            return ["--", alias]   // resolved by the user's own ssh_config in Terminal
+        }
         var args = ["-p", String(h.port), "-l", h.username]
         if let key = h.identityFile { args += ["-i", key, "-o", "IdentitiesOnly=yes"] }
         args += ["--", h.host]
@@ -73,8 +92,27 @@ public enum SSHCommandBuilder {
         "ssh " + ShellQuote.join(try arguments(for: host))
     }
 
+    /// The host written the way it would appear in an ssh_config file (display only; never written to disk).
+    public static func configSnippet(for host: SSHHost) -> String {
+        var lines = ["Host \(host.configName)"]
+        lines.append("    HostName \(host.host)")
+        lines.append("    User \(host.username)")
+        lines.append("    Port \(host.port)")
+        if let key = host.identityFile, !key.isEmpty {
+            lines.append("    IdentityFile \(key.contains(" ") ? "\"\(key)\"" : key)")
+            lines.append("    IdentitiesOnly yes")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     public static func launchRequest(for host: SSHHost) throws -> TerminalLaunchRequest {
         let h = try host.validated()
+        if h.connectViaAlias == true, let alias = h.alias {
+            var comps = URLComponents()
+            comps.scheme = "ssh"
+            comps.host = alias
+            if let url = comps.url { return .url(url) }
+        }
         if h.identityFile == nil {
             var comps = URLComponents()
             comps.scheme = "ssh"
