@@ -1,0 +1,323 @@
+import SwiftUI
+import NexusCore
+
+struct SSHView: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
+    @State private var search = ""
+    @State private var editing: SSHHost?
+    @State private var confirmDelete: SSHHost?
+    @State private var simulatedCommand: String?
+
+    private var store: SSHStore { container.workspace.ssh }
+
+    private var filtered: [SSHHost] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return store.hosts }
+        return store.hosts.filter { h in
+            [h.name, h.host, h.username, h.group, h.tags.joined(separator: " ")].contains { $0.lowercased().contains(q) }
+        }
+    }
+
+    var body: some View {
+        @Bindable var router = router
+        let selected = store.hosts.first { $0.id == router.selectedHost } ?? filtered.first
+        HStack(spacing: 0) {
+            hostList(selected: selected?.id)
+                .frame(width: 300)
+            Divider()
+            Group {
+                if let h = selected {
+                    SSHHostDetail(host: h, onConnect: { connect(h) }, onEdit: { editing = h }, onDelete: { confirmDelete = h })
+                        .id(h.id)
+                } else {
+                    EmptyStateView(symbol: "terminal", title: L("No SSH hosts"),
+                                   message: L("Add hosts manually. NEXUS never imports your ssh_config or reads private keys.")) {
+                        Button(L("Add Host…")) { editing = SSHHost(name: "", host: "", username: "") }.buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(NX.canvas)
+        }
+        .navigationTitle(L("SSH"))
+        .navigationSubtitle(LP("%@ host", "%@ hosts", store.hosts.count))
+        .searchable(text: $search, placement: .toolbar, prompt: L("Search hosts"))
+        .toolbar {
+            ModeToolbarBadge()
+            ToolbarItem(placement: .primaryAction) {
+                Button { editing = SSHHost(name: "", host: "", username: "") } label: { Label(L("Add Host"), systemImage: "plus") }
+                    .help(L("Add host (⌘N)"))
+            }
+        }
+        .sheet(item: $editing) { h in SSHHostEditor(host: h, isNew: !store.hosts.contains { $0.id == h.id }) }
+        .confirmationDialog(L("Delete %@?", confirmDelete?.name ?? ""), isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+            Button(L("Delete"), role: .destructive) { if let h = confirmDelete { store.delete(h.id) } }
+        } message: { Text(L("Only the saved connection is removed. Nothing on the host changes.")) }
+        .alert(L("Simulation mode"), isPresented: Binding(get: { simulatedCommand != nil }, set: { if !$0 { simulatedCommand = nil } })) {
+            Button(L("Copy Command")) { if let c = simulatedCommand { Pasteboard.copy(c); toasts.show(L("Command copied")) } }
+            Button(L("OK"), role: .cancel) {}
+        } message: {
+            Text(L("No connection was made. In Live mode, NEXUS would open Terminal and run:\n\n%@", simulatedCommand ?? ""))
+        }
+        .onChange(of: router.newItemRequest) { editing = SSHHost(name: "", host: "", username: "") }
+    }
+
+    private func connect(_ h: SSHHost) {
+        switch store.connect(h.id) {
+        case .launched: toasts.show(L("Opening Terminal…"))
+        case .simulated(let command): simulatedCommand = command
+        case .failed(let reason): toasts.show(reason, tone: .critical)
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ hosts: [SSHHost], selected: UUID?) -> some View {
+        if !hosts.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.5).foregroundStyle(NX.textTertiary)
+                    .padding(.leading, 6).padding(.top, 6)
+                ForEach(hosts) { h in
+                    SSHHostRow(host: h, selected: h.id == selected)
+                        .contentShape(Rectangle())
+                        .onTapGesture { router.selectedHost = h.id }
+                        .onTapGesture(count: 2) { connect(h) }
+                        .contextMenu {
+                            Button(L("Connect in Terminal")) { connect(h) }
+                            Button(L("Copy SSH Command")) {
+                                if let c = try? SSHCommandBuilder.displayCommand(for: h) { Pasteboard.copy(c); toasts.show(L("Command copied")) }
+                            }
+                            Button(h.isFavorite ? L("Remove from Favorites") : L("Add to Favorites")) { store.toggleFavorite(h.id) }
+                            Button(L("Edit…")) { editing = h }
+                            Divider()
+                            Button(L("Delete…"), role: .destructive) { confirmDelete = h }
+                        }
+                }
+            }
+        }
+    }
+
+    private func hostList(selected: UUID?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if search.isEmpty {
+                    section(L("Favorites"), store.favorites, selected: selected)
+                    section(L("Recent"), store.recent, selected: selected)
+                    ForEach(store.groups, id: \.self) { g in
+                        section(g, store.hosts.filter { $0.group == g }.sorted { $0.name < $1.name }, selected: selected)
+                    }
+                } else {
+                    section(L("Results"), filtered, selected: selected)
+                    if filtered.isEmpty {
+                        Text(L("No hosts match “%@”.", search)).font(NX.Font.callout).foregroundStyle(NX.textSecondary).padding(8)
+                    }
+                }
+            }
+            .padding(10)
+        }
+        .background(NX.surface.opacity(0.5))
+    }
+}
+
+struct SSHHostRow: View {
+    var host: SSHHost
+    var selected: Bool
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: "terminal", color: host.isFavorite ? NX.warning : NX.accent, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(host.name).font(NX.Font.bodyMedium).lineLimit(1)
+                    if host.isFavorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(NX.warning) }
+                }
+                Text("\(host.username)@\(host.host)").font(NX.Font.monoSmall).foregroundStyle(NX.textSecondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            SSHHostStatus(host: host, compact: true)
+        }
+        .padding(8)
+        .background(selected ? NX.selection : .clear, in: RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+/// Connection status reuses server monitoring when the same host is monitored; otherwise it is
+/// "not checked" — NEXUS does not probe SSH hosts on its own.
+struct SSHHostStatus: View {
+    var host: SSHHost
+    var compact = false
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        let match = container.workspace.servers.servers.first { $0.host == host.host && $0.port == host.port }
+        if let match, let rt = container.workspace.servers.runtime[match.id], match.monitoringEnabled {
+            ServerStateBadge(state: rt.state, compact: compact)
+                .help(L("Status from server monitoring of “%@”", match.name))
+        } else {
+            StatusPill(tone: .neutral, text: L("Not checked"), compact: compact)
+                .help(L("NEXUS does not probe SSH hosts. Monitor the server to see its status here."))
+        }
+    }
+}
+
+struct SSHHostDetail: View {
+    var host: SSHHost
+    var onConnect: () -> Void
+    var onEdit: () -> Void
+    var onDelete: () -> Void
+    @Environment(AppContainer.self) private var container
+    @Environment(ToastCenter.self) private var toasts
+
+    var body: some View {
+        let command = (try? SSHCommandBuilder.displayCommand(for: host)) ?? L("Invalid configuration")
+        Page {
+            HStack(alignment: .top, spacing: NX.Space.m) {
+                IconTile(symbol: "terminal", color: NX.accent, size: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(host.name).font(NX.Font.pageTitle)
+                        Button { container.workspace.ssh.toggleFavorite(host.id) } label: {
+                            Image(systemName: host.isFavorite ? "star.fill" : "star").foregroundStyle(host.isFavorite ? NX.warning : NX.textTertiary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(host.isFavorite ? L("Remove from Favorites") : L("Add to Favorites"))
+                        SSHHostStatus(host: host)
+                    }
+                    HStack(spacing: 6) {
+                        TagChip(text: host.group)
+                        ForEach(host.tags, id: \.self) { TagChip(text: $0) }
+                    }
+                }
+                Spacer()
+                Button(action: onConnect) {
+                    Label(L("Connect in Terminal"), systemImage: "arrow.up.right.square")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(container.mode == .simulation ? L("Simulation mode: shows the command instead of connecting") : L("Opens Terminal and connects (⌘↩)"))
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: 0) {
+                    CardHeader(L("Connection"), symbol: "network")
+                        .padding(.bottom, NX.Space.s)
+                    KeyValueRow(L("Host")) { Text(host.host).font(NX.Font.mono).textSelection(.enabled) }
+                    KeyValueRow(L("Port"), "\(host.port)")
+                    KeyValueRow(L("User")) { Text(host.username).font(NX.Font.mono) }
+                    KeyValueRow(L("Identity file")) {
+                        Text(host.identityFile.map { ($0 as NSString).lastPathComponent } ?? L("Default (agent / ssh defaults)"))
+                            .help(host.identityFile ?? "")
+                    }
+                    KeyValueRow(L("Last connected"), NXFormat.relative(host.lastConnectedAt))
+                    KeyValueRow(L("Connections"), NXFormat.integer(host.connectCount))
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: NX.Space.s) {
+                    CardHeader(L("Command"), symbol: "chevron.left.forwardslash.chevron.right") {
+                        Button(L("Copy")) { Pasteboard.copy(command); toasts.show(L("Command copied")) }.controlSize(.small)
+                    }
+                    Text(command)
+                        .font(NX.Font.mono)
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
+                    Text(L("Every field is validated and passed as a separate argument, so host names cannot inject shell commands. The key file is only referenced, never read."))
+                        .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                }
+            }
+
+            if !host.notes.isEmpty {
+                Card {
+                    VStack(alignment: .leading, spacing: NX.Space.s) {
+                        CardHeader(L("Notes"), symbol: "note.text")
+                        Text(host.notes).font(NX.Font.body).textSelection(.enabled)
+                    }
+                }
+            }
+
+            HStack {
+                Button(L("Edit…"), action: onEdit)
+                Spacer()
+                Button(L("Delete…"), role: .destructive, action: onDelete)
+            }
+        }
+    }
+}
+
+struct SSHHostEditor: View {
+    @State var host: SSHHost
+    var isNew: Bool
+    @Environment(AppContainer.self) private var container
+    @Environment(\.dismiss) private var dismiss
+    @State private var tagsText = ""
+    @State private var keyPath = ""
+    @State private var error: String?
+
+    init(host: SSHHost, isNew: Bool) {
+        _host = State(initialValue: host)
+        self.isNew = isNew
+        _tagsText = State(initialValue: host.tags.joined(separator: ", "))
+        _keyPath = State(initialValue: host.identityFile ?? "")
+    }
+
+    private var preview: String {
+        var h = host
+        h.identityFile = keyPath.isEmpty ? nil : keyPath
+        return (try? SSHCommandBuilder.displayCommand(for: h)) ?? "—"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section(L("Host")) {
+                    TextField(L("Name"), text: $host.name, prompt: Text(L("Server Delta")))
+                    TextField(L("Host"), text: $host.host, prompt: Text(L("hostname, IPv4 or IPv6")))
+                    TextField(L("Port"), value: $host.port, format: .number.grouping(.never))
+                    TextField(L("Username"), text: $host.username)
+                    HStack {
+                        TextField(L("Identity file (optional)"), text: $keyPath, prompt: Text("/Users/you/.ssh/id_ed25519"))
+                        Button(L("Choose…")) { if let url = FilePanels.chooseFile(title: L("Choose an SSH identity file")) { keyPath = url.path } }
+                    }
+                }
+                Section(L("Organisation")) {
+                    TextField(L("Group"), text: $host.group, prompt: Text(L("General")))
+                    TextField(L("Tags"), text: $tagsText, prompt: Text(L("comma separated")))
+                    Toggle(L("Favorite"), isOn: $host.isFavorite)
+                    TextField(L("Notes"), text: $host.notes, axis: .vertical).lineLimit(2...4)
+                }
+                Section(L("Preview")) {
+                    Text(preview).font(NX.Font.monoSmall).textSelection(.enabled)
+                }
+            }
+            .formStyle(.grouped)
+            if let error { Text(error).foregroundStyle(NX.critical).font(NX.Font.callout).padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading) }
+            HStack {
+                Spacer()
+                Button(L("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isNew ? L("Add Host") : L("Save")) { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+        }
+        .frame(width: 500, height: 560)
+    }
+
+    private func save() {
+        var h = host
+        h.identityFile = keyPath.isEmpty ? nil : keyPath
+        do {
+            h.tags = try InputValidator.tags(fromCommaSeparated: tagsText)
+            try container.workspace.ssh.upsert(h)
+            dismiss()
+        } catch {
+            self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+}

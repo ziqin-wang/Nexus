@@ -1,0 +1,15 @@
+# Build output
+.build/
+build/
+dist/
+*.xcodeproj/xcuserdata/
+.swiftpm/
+
+# Local developer data (never commit runtime configuration)
+.devdata/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# macOS
+.DS_Store

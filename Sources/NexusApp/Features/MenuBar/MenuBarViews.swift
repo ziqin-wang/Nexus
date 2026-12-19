@@ -1,0 +1,181 @@
+import SwiftUI
+import AppKit
+import NexusCore
+
+/// Compact status-item label. Renders as a template image so it adapts to the menu bar.
+struct MenuBarLabel: View {
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        let items = container.settings.menuBarItems
+        let snap = container.local.latest
+        let w = container.workspace
+        HStack(spacing: 4) {
+            Image(systemName: hasIssue ? "circle.hexagongrid.circle.fill" : "circle.hexagongrid")
+            ForEach(items) { item in
+                switch item {
+                case .cpu: Text(snap?.cpu.value.map { "CPU \(Int(($0.total * 100).rounded()))%" } ?? "CPU –")
+                case .memory: Text(snap?.memory.value.map { L("MEM %@%", Int(($0.usedFraction * 100).rounded())) } ?? L("MEM –"))
+                case .battery: Text(snap?.battery.value.map { "\(Int(($0.level * 100).rounded()))%\($0.state == .charging ? "⚡︎" : "")" } ?? "")
+                case .gpu: Text(w.servers.gpuSummary.averageUtilization.map { "GPU \(Int($0))%" } ?? "GPU –")
+                case .servers: Text("\(w.servers.onlineCount)/\(w.servers.monitored.count)")
+                case .networkIssues: Text(L("NET %@", w.network.summary.issueCount))
+                case .tasks: Text(L("RUN %@", w.research.running.count))
+                case .renewals: Text(L("DUE %@", w.subscriptions.upcoming(days: 7).count))
+                }
+            }
+        }
+        .monospacedDigit()
+    }
+
+    private var hasIssue: Bool {
+        let w = container.workspace
+        return w.servers.offlineCount > 0 || w.network.summary.issueCount > 0
+    }
+}
+
+struct MenuBarPanel: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let snap = container.local.latest
+        let w = container.workspace
+        let gpu = w.servers.gpuSummary
+        let net = w.network.summary
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            HStack(spacing: 8) {
+                gauge(L("CPU"), snap?.cpu.value?.total, NX.series(0), detail: snap.map { L("%@ cores", $0.system.logicalCores) })
+                gauge(L("Memory"), snap?.memory.value?.usedFraction, NX.series(2), detail: snap?.memory.value?.pressure.title)
+                gauge(L("Disk"), snap?.disk.value?.usedFraction, NX.series(6), detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) })
+                gauge(L("Battery"), snap?.battery.value?.level, NX.good, detail: snap?.battery.value?.state.title)
+            }
+            Divider()
+            row(symbol: "server.rack", title: L("Servers"), value: "\(w.servers.onlineCount)/\(w.servers.monitored.count)",
+                detail: w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
+                tone: w.servers.offlineCount > 0 ? .critical : .good, module: .servers)
+            row(symbol: "square.grid.3x3.fill", title: L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—",
+                detail: gpu.total > 0 ? L("busy · %@ idle · avg %@%", gpu.idle, Int(gpu.averageUtilization ?? 0)) : L("none reporting"),
+                tone: .info, module: .servers)
+            row(symbol: "point.3.filled.connected.trianglepath.dotted", title: L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)",
+                detail: w.network.isPaused ? L("paused") : (net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing")),
+                tone: w.network.isPaused ? .paused : (net.issueCount > 0 ? .warning : .good), module: .network)
+            if !w.research.running.isEmpty {
+                Divider()
+                Text(L("RUNNING EXPERIMENTS")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                ForEach(w.research.running.prefix(3)) { t in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(t.name).font(NX.Font.callout).lineLimit(1)
+                            Spacer()
+                            Text(NXFormat.duration(t.runtime(now: .now))).font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit()
+                        }
+                        MeterBar(fraction: t.estimatedProgress(now: .now), color: NX.accent, height: 3)
+                    }
+                }
+            }
+            let upcoming = w.subscriptions.upcoming(days: 7)
+            if !upcoming.isEmpty {
+                Divider()
+                Text(L("RENEWING THIS WEEK")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                ForEach(upcoming.prefix(3)) { u in
+                    HStack {
+                        Image(systemName: u.subscription.symbol).foregroundStyle(NX.tint(u.subscription.tint)).frame(width: 16)
+                        Text(u.subscription.name).font(NX.Font.callout).lineLimit(1)
+                        Spacer()
+                        Text(u.daysAway == 0 ? L("today") : L("in %@ days", u.daysAway)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                    }
+                }
+            }
+            let alerts = w.events.unread(minimum: .warning).prefix(3)
+            if !alerts.isEmpty {
+                Divider()
+                Text(L("UNREAD ALERTS")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                ForEach(Array(alerts)) { e in
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: Tone(e.severity).symbol).foregroundStyle(Tone(e.severity).color).font(.system(size: 11))
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(e.displayTitle).font(NX.Font.callout).lineLimit(1)
+                            Text(NXFormat.relative(e.date)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                        }
+                    }
+                }
+            }
+            Divider()
+            footer
+        }
+        .padding(14)
+        .frame(width: 340)
+        .onAppear { ActivityMonitor.shared.monitor?.setMenuPanelOpen(true) }
+        .onDisappear { ActivityMonitor.shared.monitor?.setMenuPanelOpen(false) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            BrandMark(size: 22)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("NEXUS").font(.system(size: 12, weight: .bold)).tracking(1.4)
+                Text(container.mode == .simulation ? L("Simulation mode") : L("Live mode")).font(.system(size: 10))
+                    .foregroundStyle(container.mode == .simulation ? NX.simulated : NX.good)
+            }
+            Spacer()
+            Button(L("Open NEXUS")) { open(nil) }.controlSize(.small)
+        }
+    }
+
+    private func gauge(_ title: String, _ value: Double?, _ color: Color, detail: String?) -> some View {
+        VStack(spacing: 4) {
+            RingGauge(fraction: value, color: color, lineWidth: 5) {
+                Text(value.map { "\(Int(($0 * 100).rounded()))" } ?? "–").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+            }
+            .frame(width: 48, height: 48)
+            Text(title).font(NX.Font.captionMedium)
+            Text(detail ?? " ").font(.system(size: 9.5)).foregroundStyle(NX.textTertiary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) \(value.map { NXFormat.percent($0) } ?? "—")")
+    }
+
+    private func row(symbol: String, title: String, value: String, detail: String, tone: Tone, module: AppModule) -> some View {
+        Button { open(module) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 18).foregroundStyle(NX.textSecondary)
+                Text(title).font(NX.Font.callout)
+                Spacer()
+                Image(systemName: tone.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(tone.color)
+                Text(value).font(NX.Font.bodyMedium).monospacedDigit()
+                Text(detail).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 2) {
+            ForEach([AppModule.dashboard, .localMonitor, .servers, .network, .research, .notifications], id: \.self) { m in
+                Button { open(m) } label: { Image(systemName: m.symbol).frame(width: 26, height: 22) }
+                    .buttonStyle(.borderless).help(m.title).accessibilityLabel(m.title)
+            }
+            Spacer()
+            Menu {
+                ForEach(AppLanguage.allCases) { lang in
+                    Button(lang.nativeName) { LanguageSwitcher.apply(lang, container: container) }
+                }
+            } label: { Image(systemName: "globe") }
+            .menuStyle(.borderlessButton).fixedSize().help(L("Language"))
+            Button { open(.settings) } label: { Image(systemName: "gearshape").frame(width: 26, height: 22) }.buttonStyle(.borderless).help(L("Settings")).accessibilityLabel(L("Settings"))
+            Button { NSApp.terminate(nil) } label: { Image(systemName: "power").frame(width: 26, height: 22) }.buttonStyle(.borderless).help(L("Quit NEXUS")).accessibilityLabel(L("Quit NEXUS"))
+        }
+        .foregroundStyle(NX.textSecondary)
+    }
+
+    private func open(_ module: AppModule?) {
+        if let module { router.open(module) }
+        openWindow(id: AppScene.main)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
