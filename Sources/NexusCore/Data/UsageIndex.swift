@@ -1,14 +1,20 @@
 import Darwin
 import Foundation
 
+/// Usage summed per period (a day, or an hour in `UsageSnapshot.hourly`), tool, model and launch origin.
 public struct UsageBucket: Sendable, Identifiable {
   public var day: Date
   public var source: LocalSource
   public var model: String
-  public var id: String { "\(day.timeIntervalSince1970)/\(source.rawValue)/\(model)" }
+  public var origin: UsageOrigin = .unknown
+  public var id: String {
+    "\(day.timeIntervalSince1970)/\(source.rawValue)/\(model)/\(origin.rawValue)"
+  }
   public var requests = 0, priced = 0, counted = 0
   public var input: Int? = 0, output: Int? = 0, cached: Int? = 0, writes: Int? = 0,
     reasoning: Int? = 0
+  /// Input that is neither read from nor written to the cache (Codex reports input including both).
+  public var fresh: Int? = 0
   public var tokens = 0
   public var cost: Decimal = 0
   /// Events whose delta cannot be trusted: listed in `requests`, kept out of token sums and cost.
@@ -34,6 +40,7 @@ public struct UsageBucket: Sendable, Identifiable {
     cached = sum(cached, c.cached)
     writes = sum(writes, c.write)
     reasoning = sum(reasoning, c.reasoning)
+    fresh = sum(fresh, e.freshInput)
     if let amount = registry.cost(e) {
       cost += amount
       priced += 1
@@ -52,16 +59,28 @@ public struct UsageDetail: Identifiable, Sendable {
   public var output: Int?
   public var live: Bool
   public var reliable: Bool
+  public var fresh: Int?
+  public var cached: Int?
+  public var writes: Int?
+  /// API-equivalent cost; nil when the event cannot be priced.
+  public var cost: Decimal?
+  /// Listed but kept out of totals and cost (see `UsageBucket.doubtful`).
+  public var uncertain = false
+  /// Input that is not a cache read: new input plus cache writes plus output.
+  public var newTokens: Int? {
+    guard let fresh, let output else { return nil }
+    return fresh + (writes ?? 0) + output
+  }
 }
 public struct OriginCoverage: Sendable {
-  public internal(set) var total = 0, live = 0, complete = 0
+  public internal(set) var total = 0, live = 0, complete = 0, doubtful = 0
 }
 
 public struct SourceCoverage: Sendable {
   public internal(set) var origins = [UsageOrigin: OriginCoverage]()
   public init() {}
   public var total = 0, live = 0, complete = 0, cli = 0
-  public var files = 0, errors = 0, cliLive = 0
+  public var files = 0, errors = 0, cliLive = 0, doubtful = 0
   public var last: Date?
   /// Launch labels that map to no known origin, with event counts. "—" means the label was missing.
   public internal(set) var unknownLabels = [String: Int]()
@@ -73,6 +92,8 @@ public struct UsageSnapshot: Sendable {
   fileprivate var seenFiles = Set<String>()
   fileprivate var errorsByFile = [String: Int]()
   public var buckets: [UsageBucket] = []
+  /// Per-hour buckets for events since the start of yesterday (as of the last scan).
+  public var hourly: [UsageBucket] = []
   public var files = 0, errors = 0, unreadable = 0, unknown = 0
   public var scanned: Date?
   public var version = ""
@@ -337,6 +358,7 @@ public actor UsageIndex {
     let calendar = Calendar.current
     if recompute {
       snapshot.buckets.removeAll()
+      snapshot.hourly.removeAll()
       snapshot.recent.removeAll()
       snapshot.missingModels.removeAll()
       snapshot.coverage = snapshot.coverage.mapValues { old in
@@ -347,14 +369,24 @@ public actor UsageIndex {
       }
     }
     var groups = Dictionary(uniqueKeysWithValues: snapshot.buckets.map { ($0.id, $0) })
+    let hourlyStart = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: .now))!
+    var hours = Dictionary(
+      uniqueKeysWithValues: snapshot.hourly.filter { $0.day >= hourlyStart }.map { ($0.id, $0) })
     func record(_ id: String, _ e: UsageEvent) {
       let known = prices.entries.contains { $0.model == e.model && $0.provider == e.source }
       if !known { snapshot.missingModels.insert(e.model) }
       let bucket = UsageBucket(
-        day: calendar.startOfDay(for: e.date), source: e.source, model: e.model)
+        day: calendar.startOfDay(for: e.date), source: e.source, model: e.model,
+        origin: e.origin ?? .unknown)
       groups[bucket.id, default: bucket].add(e, registry: prices)
+      if e.date >= hourlyStart, let hour = calendar.dateInterval(of: .hour, for: e.date)?.start {
+        let slot = UsageBucket(
+          day: hour, source: e.source, model: e.model, origin: e.origin ?? .unknown)
+        hours[slot.id, default: slot].add(e, registry: prices)
+      }
       var coverage = snapshot.coverage[e.source] ?? SourceCoverage()
       coverage.total += 1
+      if e.uncertain { coverage.doubtful += 1 }
       if e.realtime == true { coverage.live += 1 }
       if e.origin == .cli {
         coverage.cli += 1
@@ -368,17 +400,19 @@ public actor UsageIndex {
       detail.total += 1
       if e.realtime == true { detail.live += 1 }
       if reliable { detail.complete += 1 }
+      if e.uncertain { detail.doubtful += 1 }
       coverage.origins[origin] = detail
       coverage.last = max(coverage.last ?? .distantPast, e.date)
       snapshot.coverage[e.source] = coverage
-      if snapshot.recent.count < 32 || e.date >= snapshot.recent.last!.time {
+      if snapshot.recent.count < 50 || e.date >= snapshot.recent.last!.time {
         snapshot.recent.append(
           UsageDetail(
             id: id, source: e.source, model: e.model, time: e.date, origin: e.origin ?? .unknown,
             tokens: e.counts.total, input: e.counts.input, output: e.counts.output,
-            live: e.realtime == true, reliable: reliable))
+            live: e.realtime == true, reliable: reliable, fresh: e.freshInput, cached: e.counts.cached,
+            writes: e.counts.write, cost: prices.cost(e), uncertain: e.uncertain))
         snapshot.recent.sort { $0.time > $1.time }
-        if snapshot.recent.count > 32 { snapshot.recent.removeLast() }
+        if snapshot.recent.count > 50 { snapshot.recent.removeLast() }
       }
     }
     if recompute {
@@ -393,6 +427,7 @@ public actor UsageIndex {
       for (id, event) in appended { record(id, event) }
     }
     snapshot.buckets = groups.values.sorted { $0.day < $1.day }
+    snapshot.hourly = hours.values.sorted { $0.day < $1.day }
     snapshot.unknown = snapshot.missingModels.count
     snapshot.scanned = Date()
     return snapshot

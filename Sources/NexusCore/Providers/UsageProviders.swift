@@ -117,6 +117,15 @@ struct UsageEvent: Codable, Sendable {
     }
     return cache <= input && total == input + output
   }
+
+  /// Input that is neither a cache read nor a cache write. Claude reports it directly; Codex input
+  /// includes both, so they are subtracted. Nil when the parts needed are missing or inconsistent.
+  var freshInput: Int? {
+    guard let input = counts.input else { return nil }
+    if source == .claude { return input }
+    guard let cached = counts.cached, input >= cached + (counts.write ?? 0) else { return nil }
+    return input - cached - (counts.write ?? 0)
+  }
 }
 
 struct Cursor: Codable, Sendable {

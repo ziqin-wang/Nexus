@@ -4,6 +4,9 @@
 enum ZhHans {
     static let table: [String: String] = [
         "CLI events recorded live · %@": "实时捕获的 CLI 记录 · %@",
+        "Cost": "费用",
+        "New tokens": "新增 Token",
+        "Incl. cache reads": "含缓存读",
         "%@ uncertain events not counted · %@ tokens": "%@ 条有疑义事件未计入 · %@ Token",
         "Launch labels: %@": "原始启动标签：%@",
         "Input %@ · Output %@": "输入 %@ · 输出 %@",

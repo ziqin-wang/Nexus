@@ -212,7 +212,7 @@ extension UsageTests {
     // certain (1.2.1); only the mismatched delta stays limited.
     #expect(c.origins[.agent]?.total == 1 && c.origins[.agent]?.complete == 1)
     #expect(c.total == 3 && c.complete == 2 && c.live == 0)
-    #expect(snapshot.buckets.first?.priced == 2)
+    #expect(snapshot.buckets.map(\.priced).reduce(0, +) == 2)  // buckets split by launch origin
     let bad = try UsageEvent(
       source: .codex, model: "gpt-6.2-sol", date: .now,
       counts: Counts([
