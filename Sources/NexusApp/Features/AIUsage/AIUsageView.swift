@@ -2,21 +2,95 @@ import SwiftUI
 import Charts
 import NexusCore
 
-enum UsageMetric: String, CaseIterable, Identifiable {
+enum ManualUsageMetric: String, CaseIterable, Identifiable {
     case tokens = "Tokens", requests = "Requests", minutes = "Minutes"
     var id: String { rawValue }
 }
 
+enum UsageTab: String, CaseIterable, Identifiable {
+    case overview, calls, quality, manual
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .overview: L("Overview")
+        case .calls: L("Call details")
+        case .quality: L("Data quality")
+        case .manual: L("Manual records")
+        }
+    }
+}
+
+/// AI usage: automatic statistics from local logs in three tabs, manual records and quotas in a fourth.
 struct AIUsageView: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
-    @Environment(ToastCenter.self) private var toasts
-    @State private var metric: UsageMetric = .tokens
-    @State private var weekly = false
+    @AppStorage("usage.tab") private var tab: UsageTab = .overview
+    @AppStorage("usage.range") private var range: UsageRange = .week
+    @State private var source: LocalSource?
     @State private var editingRecord: AIUsageRecord?
     @State private var editingQuota: AIQuota?
-    @State private var selection = Set<UUID>()
     @State private var showHelp = false
+
+    private var usage: LocalUsageStore { container.usage }
+    private var hasStatistics: Bool { usage.enabled || !usage.snapshot.buckets.isEmpty }
+
+    var body: some View {
+        Page {
+            if hasStatistics || usage.snapshot.scanned != nil {
+                UsageStatusBar(store: usage) { tab = .quality }
+            }
+            Picker(L("View"), selection: $tab) {
+                ForEach(UsageTab.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            switch tab {
+            case .overview:
+                if hasStatistics {
+                    UsageOverview(store: usage, range: $range, source: $source) { tab = .calls }
+                } else {
+                    UsageAuthorizationCard(store: usage)
+                }
+            case .calls:
+                if hasStatistics { UsageCalls(store: usage) } else { UsageAuthorizationCard(store: usage) }
+            case .quality:
+                UsageQuality(store: usage)
+            case .manual:
+                ManualUsageView(editingRecord: $editingRecord, editingQuota: $editingQuota, showHelp: $showHelp)
+            }
+        }
+        .navigationTitle(L("AI Usage"))
+        .navigationSubtitle("Claude Code · Codex")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
+                    .help(L("Help documentation"))
+                if usage.enabled {
+                    Button { usage.refresh() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
+                        .help(L("Catch up now")).disabled(usage.busy)
+                }
+            }
+        }
+        .sheet(item: $editingRecord) { r in AIRecordEditor(record: r, isNew: !container.workspace.ai.records.contains { $0.id == r.id }) }
+        .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !container.workspace.ai.quotas.contains { $0.id == q.id }) }
+        .sheet(isPresented: $showHelp) { AIUsageHelpView() }
+        .onChange(of: router.newItemRequest) {
+            tab = .manual
+            editingRecord = AIUsageRecord(tool: container.workspace.ai.tools.first ?? "", date: .now, provenance: .manualEntry)
+        }
+        .onChange(of: router.refreshRequest) { usage.refresh() }
+    }
+}
+
+/// Manual and imported records and quotas. Totals stay separate from the automatic statistics.
+struct ManualUsageView: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(ToastCenter.self) private var toasts
+    @Binding var editingRecord: AIUsageRecord?
+    @Binding var editingQuota: AIQuota?
+    @Binding var showHelp: Bool
+    @State private var metric: ManualUsageMetric = .tokens
+    @State private var weekly = false
+    @State private var selection = Set<UUID>()
 
     private var store: AIUsageStore { container.workspace.ai }
 
@@ -27,10 +101,21 @@ struct AIUsageView: View {
     var body: some View {
         let now = Date()
         let tools = store.tools
-        Page {
-            OfflineUsageView()
-            if !store.records.isEmpty || !store.quotas.isEmpty {
+        VStack(alignment: .leading, spacing: NX.Space.l) {
+            HStack {
                 Text(L("Manual and imported records · separate totals")).font(NX.Font.sectionTitle)
+                Spacer()
+                Button(L("Import CSV…")) { importCSV() }
+                Button(L("Add Quota…")) { editingQuota = AIQuota(tool: tools.first ?? "", label: "", provenance: .manualEntry) }
+                Button(L("Add Record")) { editingRecord = newRecord() }.buttonStyle(.borderedProminent)
+            }
+            if store.records.isEmpty && store.quotas.isEmpty {
+                Card {
+                    EmptyStateView(
+                        symbol: "square.and.pencil", title: L("No manual records"),
+                        message: L("Entries you type in or import from CSV, and quotas you know, appear here. They never add to the automatic statistics or count as official remaining quota."))
+                }
+            } else {
                 Notice(tone: .info, title: L("Where these numbers come from"),
                        message: L("Every figure carries a source label. Local and manually entered usage never implies how much server-side quota remains; remaining quota is shown only when the provider's own figures were entered as official."),
                        actionTitle: L("Help documentation"), action: { showHelp = true })
@@ -40,25 +125,6 @@ struct AIUsageView: View {
                 recordsCard
             }
         }
-        .navigationTitle(L("AI Usage"))
-        .navigationSubtitle("Claude Code · Codex")
-        .toolbar {
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
-                    .help(L("Help documentation"))
-                Button { importCSV() } label: { Label(L("Import CSV…"), systemImage: "square.and.arrow.down") }
-                    .help(L("Import usage records from a CSV file you choose"))
-                Menu {
-                    Button(L("Usage Record…")) { editingRecord = newRecord() }
-                    Button(L("Quota…")) { editingQuota = AIQuota(tool: tools.first ?? "", label: "", provenance: .manualEntry) }
-                } label: { Label(L("Add"), systemImage: "plus") }
-            }
-        }
-        .sheet(item: $editingRecord) { r in AIRecordEditor(record: r, isNew: !store.records.contains { $0.id == r.id }) }
-        .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !store.quotas.contains { $0.id == q.id }) }
-        .sheet(isPresented: $showHelp) { AIUsageHelpView() }
-        .onChange(of: router.newItemRequest) { editingRecord = newRecord() }
     }
 
     private func importCSV() {
@@ -115,7 +181,7 @@ struct AIUsageView: View {
         return Card {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(weekly ? L("Weekly trend") : L("Daily trend"), symbol: "chart.bar.fill") {
-                    Picker("", selection: $metric) { ForEach(UsageMetric.allCases) { Text(L($0.rawValue)).tag($0) } }
+                    Picker("", selection: $metric) { ForEach(ManualUsageMetric.allCases) { Text(L($0.rawValue)).tag($0) } }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                     Picker("", selection: $weekly) { Text(L("Daily")).tag(false); Text(L("Weekly")).tag(true) }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
