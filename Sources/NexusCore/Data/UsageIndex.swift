@@ -11,6 +11,8 @@ public struct UsageBucket: Sendable, Identifiable {
     "\(day.timeIntervalSince1970)/\(source.rawValue)/\(model)/\(origin.rawValue)"
   }
   public var requests = 0, priced = 0, counted = 0
+  /// Captured live (see `UsageEvent.realtime`) and high-confidence (`UsageEvent.reliable`) events.
+  public var live = 0, complete = 0
   public var input: Int? = 0, output: Int? = 0, cached: Int? = 0, writes: Int? = 0,
     reasoning: Int? = 0
   /// Input that is neither read from nor written to the cache (Codex reports input including both).
@@ -26,6 +28,8 @@ public struct UsageBucket: Sendable, Identifiable {
     }
     let c = e.counts
     requests += 1
+    if e.realtime == true { live += 1 }
+    if e.reliable { complete += 1 }
     if e.uncertain {
       doubtful += 1
       doubtfulTokens += c.total ?? 0

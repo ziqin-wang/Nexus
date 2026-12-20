@@ -236,7 +236,6 @@ struct UsageOverview: View {
 
   private func splits(_ d: UsageDashboard) -> some View {
     let total = d.totals.cost.doubleValue
-    let requests = max(1, d.totals.requests)
     return Card {
       VStack(alignment: .leading, spacing: NX.Space.m) {
         CardHeader(L("Share by tool"), symbol: "chart.pie", subtitle: L("By cost"))
@@ -263,20 +262,18 @@ struct UsageOverview: View {
           .font(NX.Font.callout).monospacedDigit()
         }
         Divider()
-        Text(L("Launch source")).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
-        ForEach(UsageOrigin.allCases, id: \.self) { o in
-          if let n = d.byOrigin[o], n > 0 {
-            HStack(spacing: 8) {
-              Text(o.title).frame(width: 86, alignment: .leading).lineLimit(1)
-              MeterBar(fraction: Double(n) / Double(requests), color: NX.accent, height: 5)
-              Text(NXFormat.percent(Double(n) / Double(requests))).foregroundStyle(NX.textSecondary)
-                .frame(width: 38, alignment: .trailing)
-            }
-            .font(NX.Font.caption).monospacedDigit()
+        Text(L("Models by cost")).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
+        ForEach(d.models.prefix(5)) { m in
+          HStack(spacing: 8) {
+            Text(m.model).font(NX.Font.monoSmall).lineLimit(1).frame(width: 112, alignment: .leading).help(m.model)
+            MeterBar(fraction: total > 0 ? m.totals.cost.doubleValue / total : 0, color: m.source.color, height: 5)
+            Text(NXFormat.usd(m.totals.cost)).foregroundStyle(NX.textSecondary).frame(width: 62, alignment: .trailing)
           }
+          .font(NX.Font.caption).monospacedDigit()
         }
-        Text(L("CLI labels describe the launch source, not proof of human interaction."))
-          .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
+        if d.models.count > 5 {
+          Text(L("%@ more in the table below", d.models.count - 5)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+        }
       }
     }
   }
@@ -389,9 +386,8 @@ private struct FeedRow: View {
       HStack(spacing: 6) {
         SourceSwatch(source: row.source)
         Text(row.source.rawValue)
-        Text("· " + row.origin.shortTitle).foregroundStyle(NX.textSecondary)
       }
-      .frame(width: 170, alignment: .leading)
+      .frame(width: 112, alignment: .leading)
       Text(row.model).font(NX.Font.monoSmall).lineLimit(1).frame(minWidth: 96, maxWidth: 240, alignment: .leading)
         .help(row.model).layoutPriority(1)
       Text(

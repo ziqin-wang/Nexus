@@ -109,6 +109,35 @@ import Testing
     #expect(d.totals.newTokens == 17 && d.totals.cached == 20 && d.byOrigin[.cli] == 1)
   }
 
+  /// Coverage per tool and model over the whole index: live, high confidence, uncertain, priced.
+  @Test func coveragePerModel() throws {
+    let prices = try PriceRegistry.bundled()
+    func event(_ model: String, live: Bool, uncertain: Bool = false) throws -> UsageEvent {
+      var e = UsageEvent(
+        source: .claude, model: model, date: .now,
+        counts: try Counts(
+          ["input_tokens": 10, "output_tokens": 4, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 0],
+          claude: true))
+      e.realtime = live
+      e.uncertain = uncertain
+      return e
+    }
+    var a = UsageBucket(day: day(0), source: .claude, model: "claude-opus-5-5", origin: .cli)
+    try a.add(event("claude-opus-5-5", live: true), registry: prices)
+    try a.add(event("claude-opus-5-5", live: false, uncertain: true), registry: prices)
+    var b = UsageBucket(day: day(-1), source: .claude, model: "claude-opus-5-5", origin: .desktop)
+    try b.add(event("claude-opus-5-5", live: true), registry: prices)
+    var c = UsageBucket(day: day(0), source: .claude, model: "claude-haiku-5-5", origin: .desktop)
+    try c.add(event("claude-haiku-5-5", live: false), registry: prices)
+    #expect(a.live == 1 && a.complete == 1 && a.doubtful == 1)
+    var s = UsageSnapshot()
+    s.buckets = [a, b, c]
+    let rows = s.modelCoverage
+    #expect(rows.map(\.model) == ["claude-opus-5-5", "claude-haiku-5-5"])  // most requests first, origins merged
+    let opus = try #require(rows.first)
+    #expect(opus.requests == 3 && opus.live == 2 && opus.complete == 2 && opus.doubtful == 1 && opus.priced == 2)
+  }
+
   /// Existing settings gain today's AI cost in the menu bar once; removing it afterwards sticks.
   @Test func menuBarGainsAICostOnce() throws {
     let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schemaVersion":1,"menuBarItems":["cpu"]}"#.utf8))

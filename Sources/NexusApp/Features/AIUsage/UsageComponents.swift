@@ -8,26 +8,6 @@ extension LocalSource {
   var color: Color { self == .claude ? NX.series(1) : NX.series(0) }
 }
 
-extension UsageOrigin {
-  var title: String {
-    switch self {
-    case .cli: "CLI"
-    case .desktop: L("Desktop / IDE")
-    case .automation: "SDK / Exec"
-    case .agent: L("Subagent")
-    case .unknown: L("Unknown")
-    }
-  }
-  /// For narrow places such as the live feed.
-  var shortTitle: String {
-    switch self {
-    case .desktop: L("Desktop app")
-    case .automation: "SDK"
-    default: title
-    }
-  }
-}
-
 /// Colors of the token kinds. Cache reads are muted so new usage stands out.
 enum TokenKind: CaseIterable {
   case fresh, writes, output, cached

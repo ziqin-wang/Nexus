@@ -223,6 +223,32 @@ public struct UsageDashboard: Sendable {
   }
 }
 
+/// How completely one model's calls were captured, over the whole index.
+public struct UsageModelCoverage: Identifiable, Sendable {
+  public var source: LocalSource
+  public var model: String
+  public var requests = 0, live = 0, complete = 0, doubtful = 0, priced = 0
+  public var id: String { source.rawValue + "/" + model }
+}
+
+extension UsageSnapshot {
+  /// Coverage per tool and model, launch origins merged, most requests first.
+  public var modelCoverage: [UsageModelCoverage] {
+    var rows = [String: UsageModelCoverage]()
+    for b in buckets {
+      let key = b.source.rawValue + "/" + b.model
+      var row = rows[key] ?? UsageModelCoverage(source: b.source, model: b.model)
+      row.requests += b.requests
+      row.live += b.live
+      row.complete += b.complete
+      row.doubtful += b.doubtful
+      row.priced += b.priced
+      rows[key] = row
+    }
+    return rows.values.sorted { ($0.requests, $1.model) > ($1.requests, $0.model) }
+  }
+}
+
 extension NXFormat {
   /// US dollars with two decimals, "<$0.01" for tiny positive amounts. API prices are in USD.
   public static func usd(_ amount: Decimal?) -> String {

@@ -16,7 +16,7 @@ struct UsageQuality: View {
           sourceCard(s, data.coverage[s] ?? SourceCoverage())
         }
       }
-      originTable(data)
+      modelTable(data)
       HStack(alignment: .top, spacing: NX.Space.m) {
         rules.frame(maxWidth: .infinity)
         maintenance(data).frame(width: 280)
@@ -64,47 +64,44 @@ struct UsageQuality: View {
     }
   }
 
-  private func originTable(_ data: UsageSnapshot) -> some View {
-    Card {
+  /// Coverage per model across all indexed calls; launch sources are not told apart.
+  private func modelTable(_ data: UsageSnapshot) -> some View {
+    let rows = data.modelCoverage
+    return Card {
       VStack(alignment: .leading, spacing: NX.Space.m) {
-        CardHeader(L("Coverage by launch source"), symbol: "point.3.connected.trianglepath.dotted")
-        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
-          GridRow {
-            Text(L("Source"))
-            Text(L("Launch source"))
-            Text(L("Live event")).gridColumnAlignment(.trailing)
-            Text(L("Catch-up")).gridColumnAlignment(.trailing)
-            Text(L("High confidence")).gridColumnAlignment(.trailing)
-            Text(L("Uncertain")).gridColumnAlignment(.trailing)
-          }
-          .font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
-          ForEach(LocalSource.allCases, id: \.self) { s in
-            ForEach(UsageOrigin.allCases, id: \.self) { o in
-              if let item = data.coverage[s]?.origins[o], item.total > 0 {
-                GridRow {
-                  HStack(spacing: 6) { SourceSwatch(source: s); Text(s.rawValue) }
-                  Text(o.title).help(o == .unknown ? labels(data.coverage[s]?.unknownLabels ?? [:]) : "")
-                  Text(NXFormat.integer(item.live))
-                  Text(NXFormat.integer(item.total - item.live))
-                  Text(NXFormat.percent(Double(item.complete) / Double(item.total), digits: item.complete < item.total ? 1 : 0))
-                  Text(NXFormat.integer(item.doubtful)).foregroundStyle(item.doubtful > 0 ? NX.warning : NX.textPrimary)
-                }
+        CardHeader(L("Coverage by model"), symbol: "cpu", subtitle: L("All indexed calls"))
+        if rows.isEmpty {
+          Text(L("No usage events found. Check access or wait for new records.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+        } else {
+          Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+            GridRow {
+              Text(L("Model"))
+              Text(L("Source"))
+              Text(L("Requests")).gridColumnAlignment(.trailing)
+              Text(L("Live event")).gridColumnAlignment(.trailing)
+              Text(L("Catch-up")).gridColumnAlignment(.trailing)
+              Text(L("High confidence")).gridColumnAlignment(.trailing)
+              Text(L("Priced")).gridColumnAlignment(.trailing)
+              Text(L("Uncertain")).gridColumnAlignment(.trailing)
+            }
+            .font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
+            ForEach(rows) { r in
+              GridRow {
+                Text(r.model).font(NX.Font.mono).lineLimit(1).help(r.model)
+                HStack(spacing: 6) { SourceSwatch(source: r.source); Text(r.source.rawValue) }
+                Text(NXFormat.integer(r.requests))
+                Text(NXFormat.integer(r.live))
+                Text(NXFormat.integer(r.requests - r.live))
+                Text(NXFormat.percent(Double(r.complete) / Double(max(1, r.requests)), digits: r.complete < r.requests ? 1 : 0))
+                Text(NXFormat.percent(Double(r.priced) / Double(max(1, r.requests)), digits: r.priced < r.requests ? 1 : 0))
+                Text(NXFormat.integer(r.doubtful)).foregroundStyle(r.doubtful > 0 ? NX.warning : NX.textPrimary)
               }
             }
           }
+          .font(NX.Font.callout).monospacedDigit()
         }
-        .font(NX.Font.callout).monospacedDigit()
-        Text(L("CLI labels describe the launch source, not proof of human interaction."))
-          .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
       }
     }
-  }
-
-  /// Raw launch labels behind "Unknown", most frequent first, so new client values can be mapped.
-  private func labels(_ counts: [String: Int]) -> String {
-    let text = counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
-      .map { "\($0.key) ×\($0.value)" }.joined(separator: ", ")
-    return text.isEmpty ? "" : L("Launch labels: %@", text)
   }
 
   private var rules: some View {

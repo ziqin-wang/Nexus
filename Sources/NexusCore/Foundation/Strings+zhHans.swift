@@ -5,6 +5,11 @@ enum ZhHans {
     static let table: [String: String] = [
         "CLI events recorded live · %@": "实时捕获的 CLI 记录 · %@",
         "Cost": "费用",
+        "Models by cost": "按模型（费用）",
+        "%@ more in the table below": "其余 %@ 个见下方明细",
+        "Coverage by model": "按模型查看覆盖率",
+        "All indexed calls": "全部已索引调用",
+        "Priced": "已计价",
         "AI USAGE TODAY": "今日 AI 用量",
         "New %@ · %@ requests": "新增 %@ · %@ 次请求",
         "vs yesterday %@": "较昨天 %@",

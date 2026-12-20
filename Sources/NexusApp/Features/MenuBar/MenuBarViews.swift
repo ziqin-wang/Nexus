@@ -237,7 +237,7 @@ struct AIUsageMenuSection: View {
                         HStack(spacing: 6) {
                             Text(NXFormat.relative(r.time, now: context.date)).foregroundStyle(NX.textTertiary).frame(width: 62, alignment: .leading)
                             SourceSwatch(source: r.source)
-                            Text(r.model + " · " + r.origin.shortTitle).font(NX.Font.monoSmall).lineLimit(1)
+                            Text(r.model).font(NX.Font.monoSmall).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(r.uncertain ? L("Not counted") : NXFormat.usd(r.cost)).fontWeight(.semibold)
                         }

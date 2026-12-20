@@ -8,14 +8,12 @@ extension UsageDetail {
   var outputSort: Int { output ?? -1 }
   var cachedSort: Int { cached ?? -1 }
   var costSort: Double { cost?.doubleValue ?? -1 }
-  var originSort: String { origin.title }
 }
 
 /// Call details tab: the most recent indexed calls with filters.
 struct UsageCalls: View {
   let store: LocalUsageStore
   @State private var source: LocalSource?
-  @State private var origin: UsageOrigin?
   @State private var uncertainOnly = false
   @State private var query = ""
   @State private var sort = [KeyPathComparator(\UsageDetail.time, order: .reverse)]
@@ -24,8 +22,7 @@ struct UsageCalls: View {
   var body: some View {
     let all = store.snapshot.recent
     let rows = all.filter {
-      (source == nil || $0.source == source) && (origin == nil || $0.origin == origin)
-        && (!uncertainOnly || $0.uncertain)
+      (source == nil || $0.source == source) && (!uncertainOnly || $0.uncertain)
         && (query.isEmpty || $0.model.localizedCaseInsensitiveContains(query))
     }
     .sorted(using: sort)
@@ -35,11 +32,6 @@ struct UsageCalls: View {
           Picker(L("Source"), selection: $source) {
             Text(L("All sources")).tag(LocalSource?.none)
             ForEach(LocalSource.allCases, id: \.self) { Text($0.rawValue).tag(LocalSource?.some($0)) }
-          }
-          .fixedSize()
-          Picker(L("Launch source"), selection: $origin) {
-            Text(L("All launch sources")).tag(UsageOrigin?.none)
-            ForEach(UsageOrigin.allCases, id: \.self) { Text($0.title).tag(UsageOrigin?.some($0)) }
           }
           .fixedSize()
           Toggle(L("Uncertain only"), isOn: $uncertainOnly).fixedSize()
@@ -65,7 +57,6 @@ struct UsageCalls: View {
               HStack(spacing: 6) { SourceSwatch(source: r.source); Text(r.source.rawValue) }
             }
             .width(min: 80, ideal: 88)
-            TableColumn(L("Launch source"), value: \.originSort) { r in Text(r.origin.shortTitle) }.width(min: 56, ideal: 64)
             TableColumn(L("Model"), value: \.model) { r in Text(r.model).font(NX.Font.mono).help(r.model) }
               .width(min: 96, ideal: 110)
             TableColumn(L("New input"), value: \.freshSort) { r in count(r.fresh) }.width(min: 44, ideal: 48)
@@ -80,7 +71,7 @@ struct UsageCalls: View {
             TableColumn(L("Capture")) { r in CaptureChip(detail: r) }.width(min: 56, ideal: 60)
           }
           .monospacedDigit()
-          .frame(width: max(820, width), height: CGFloat(rows.count) * 26 + 34)
+          .frame(width: max(760, width), height: CGFloat(rows.count) * 26 + 34)
           .scrollDisabled(true)
           }
         }
