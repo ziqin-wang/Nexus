@@ -7,6 +7,8 @@ struct SubscriptionsView: View {
     @Environment(Router.self) private var router
     @State private var editing: Subscription?
     @State private var month = Date()
+    @State private var query = ""
+    @State private var order = 0
     @State private var chartCurrency = ""
     @State private var selection: UUID?
     @State private var showRates = false
@@ -19,6 +21,9 @@ struct SubscriptionsView: View {
         let currencies = totals.map(\.currency)
         let currency = currencies.contains(chartCurrency) ? chartCurrency : (currencies.first ?? "USD")
         Page {
+            if store.subscriptions.contains(where:{ $0.price.rounded(scale:2) != $0.price }) {
+                Label(L("Check legacy prices with more than two decimals before editing."), systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+            }
             if store.subscriptions.isEmpty {
                 EmptyStateView(symbol: "creditcard", title: L("No subscriptions"),
                                message: L("Track plans, prices and renewal dates. No account sign-in is needed; everything stays on this Mac.")) {
@@ -38,10 +43,11 @@ struct SubscriptionsView: View {
                 tableCard(now: now)
             }
         }
+        .searchable(text:$query,placement:.toolbar,prompt:L("Find a service or currency"))
         .navigationTitle(L("Subscriptions"))
         .navigationSubtitle(LP("%@ active subscription", "%@ active subscriptions", store.subscriptions.filter { SubscriptionMath.isLive($0, now: now) }.count))
         .toolbar {
-            ModeToolbarBadge()
+
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showRates = true } label: { Label(L("Exchange Rates"), systemImage: "arrow.left.arrow.right") }
                     .help(L("Rates you enter manually for converted totals"))
@@ -65,17 +71,19 @@ struct SubscriptionsView: View {
     private func totalsRow(_ totals: [CurrencyTotals]) -> some View {
         let rates = container.settings.exchangeRates
         let converted = SubscriptionMath.converted(totals, rates: rates)
-        return HStack(alignment: .top, spacing: NX.Space.l) {
+        let charges = SubscriptionMath.monthlySpend(store.subscriptions, months: 1, now: .now)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 235), alignment: .topLeading)], spacing: NX.Space.l) {
             ForEach(totals) { t in
                 Card {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L("%@ · %@ subscriptions", t.currency, t.count)).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                         Text(NXFormat.currency(t.monthly, code: t.currency)).font(NX.Font.metricL)
+                        Text(L("Monthly plan · ") + NXFormat.currency(charges.first { $0.currency == t.currency }?.amount ?? 0, code: t.currency)).font(NX.Font.callout)
                         Text(L("per month · %@ per year", NXFormat.currency(t.yearly, code: t.currency))).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
                     }
                 }
             }
-            if totals.count > 1 {
+            if totals.count > 1 && converted.missingRates.isEmpty {
                 Card(fill: NX.accentSoft) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
@@ -182,7 +190,7 @@ struct SubscriptionsView: View {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Spending trend"), symbol: "chart.bar.fill", subtitle: L("Charges per month · one currency at a time")) {
                     if currencies.count > 1 {
-                        Picker("", selection: $chartCurrency) { ForEach(currencies, id: \.self) { Text($0).tag($0) } }
+                        Picker("", selection: Binding(get: { currency }, set: { chartCurrency = $0 })) { ForEach(currencies, id: \.self) { Text($0).tag($0) } }
                             .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
                 }
@@ -238,10 +246,26 @@ struct SubscriptionsView: View {
     // MARK: Table
 
     private func tableCard(now: Date) -> some View {
-        Card(padding: 0) {
+        let items = store.subscriptions.filter { s in
+            query.isEmpty || [s.name,s.currency,s.plan,s.category].contains { $0.localizedCaseInsensitiveContains(query) }
+        }.sorted { a,b in
+            if order == 1 { return SubscriptionMath.nextRenewal(a,now:now) < SubscriptionMath.nextRenewal(b,now:now) }
+            if order == 2 { return a.currency == b.currency ? a.price > b.price : a.currency < b.currency }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        return Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                CardHeader(L("All subscriptions"), symbol: "list.bullet").padding(NX.Space.l)
-                Table(store.subscriptions.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }, selection: $selection) {
+                CardHeader(L("All subscriptions"), symbol: "list.bullet") {
+                    if let s = items.first(where: { $0.id == selection }) {
+                        Button(L("Edit…")) { editing = s }
+                    }
+                    Picker("",selection:$order) {
+                        Text(L("Name")).tag(0)
+                        Text(L("Next renewal")).tag(1)
+                        Text(L("Currency")).tag(2)
+                    }.labelsHidden().frame(width:145)
+                }.padding(NX.Space.l)
+                Table(items, selection: $selection) {
                     TableColumn(L("Service")) { s in
                         HStack(spacing: 8) {
                             IconTile(symbol: s.symbol, color: NX.tint(s.tint), size: 22)
@@ -251,7 +275,7 @@ struct SubscriptionsView: View {
                             }
                         }
                     }.width(min: 180, ideal: 220)
-                    TableColumn(L("Price")) { s in Text(NXFormat.currency(s.price, code: s.currency)).monospacedDigit() }.width(90)
+                    TableColumn(L("Price")) { s in Text(s.currency + " " + s.price.formatted(.number.precision(.fractionLength(2)))).monospacedDigit() }.width(135)
                     TableColumn(L("Cycle")) { s in Text(s.cycle.title) }.width(min: 70, ideal: 90)
                     TableColumn(L("Per month")) { s in Text(NXFormat.currency(SubscriptionMath.monthlyCost(s), code: s.currency)).monospacedDigit().foregroundStyle(NX.textSecondary) }.width(90)
                     TableColumn(L("Next renewal")) { s in Text(NXFormat.day(SubscriptionMath.nextRenewal(s, now: now))) }.width(90)
@@ -310,6 +334,16 @@ struct SubscriptionEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section(L("Service")) {
+                    if isNew {
+                        Menu(L("Service template · enter your actual price")) {
+                            ForEach(["Claude", "ChatGPT", "Gemini", "GitHub Copilot", L("Custom")], id: \.self) { name in
+                                Button(name) {
+                                    subscription.name = name == L("Custom") ? "" : name
+                                    subscription.symbol = name == "GitHub Copilot" ? "chevron.left.forwardslash.chevron.right" : "sparkles"
+                                }
+                            }
+                        }
+                    }
                     TextField(L("Name"), text: $subscription.name)
                     TextField(L("Plan"), text: $subscription.plan)
                     TextField(L("Category"), text: $subscription.category)
@@ -333,10 +367,14 @@ struct SubscriptionEditor: View {
                     }
                 }
                 Section(L("Billing")) {
-                    HStack {
-                        TextField(L("Price"), text: $priceText)
-                        TextField(L("Currency"), text: $subscription.currency).frame(width: 70)
-                    }
+                    Picker(L("Currency"), selection: $subscription.currency) {
+                        ForEach(MoneyInput.codes + (MoneyInput.codes.contains(subscription.currency) ? [] : [subscription.currency]), id: \.self) { code in
+                            let name = container.settings.language.locale.localizedString(forCurrencyCode: code) ?? code
+                            Text("\(code) — \(name) \(MoneyInput.symbols[code] ?? "")").tag(code)
+                        }
+                    }.onChange(of: subscription.currency) { error = nil }
+                    TextField(L("Price"), text: $priceText, prompt: Text("19.99 / 499,99"))
+                        .monospacedDigit().onChange(of: priceText) { error = nil }
                     Picker(L("Cycle"), selection: $cycleKind) {
                         Text(L("Weekly")).tag(0); Text(L("Monthly")).tag(1); Text(L("Quarterly")).tag(2)
                         Text(L("Every 6 months")).tag(3); Text(L("Yearly")).tag(4); Text(L("Custom…")).tag(5)
@@ -355,7 +393,7 @@ struct SubscriptionEditor: View {
                 }
                 if subscription.priceHistory.count > 1 {
                     Section(L("Price history")) {
-                        Chart(subscription.priceHistory.sorted { $0.date < $1.date }) { p in
+                        Chart(subscription.priceHistory.filter { $0.currency == nil || $0.currency == subscription.currency }.sorted { $0.date < $1.date }) { p in
                             LineMark(x: .value(L("Date"), p.date), y: .value(L("Price"), p.amount.doubleValue))
                                 .interpolationMethod(.stepEnd)
                                 .foregroundStyle(NX.series(0))
@@ -364,7 +402,7 @@ struct SubscriptionEditor: View {
                         }
                         .frame(height: 100)
                         ForEach(subscription.priceHistory.sorted { $0.date > $1.date }) { p in
-                            LabeledContent(NXFormat.day(p.date), value: NXFormat.currency(p.amount, code: subscription.currency))
+                            LabeledContent(NXFormat.day(p.date), value: NXFormat.currency(p.amount, code: p.currency ?? subscription.currency))
                         }
                     }
                 }
@@ -380,18 +418,18 @@ struct SubscriptionEditor: View {
             }
             .padding(16)
         }
-        .frame(width: 520, height: 720)
+        .frame(width: 540, height: min(730, (NSScreen.main?.visibleFrame.height ?? 820) - 95))
     }
 
     private func save() {
         var s = subscription
-        guard let price = Decimal(string: priceText.replacingOccurrences(of: ",", with: "."), locale: Locale(identifier: "en_US_POSIX")) else {
-            error = L("Enter a valid price.")
+        guard let price = MoneyInput.parse(priceText, code: s.currency) else {
+            error = L("Check the currency and enter a nonnegative amount with up to two decimals, e.g. 1299.50 or 1299,50.")
             return
         }
         s.price = price
         s.cycle = [BillingCycle.weekly, .monthly, .quarterly, .semiannual, .yearly, .customDays(customDays)][cycleKind]
-        if !hasEnd { s.endDate = nil }
+        if !hasEnd { s.endDate = nil } else if s.endDate == nil { s.endDate = .now }
         s.reminderDays = remindersText.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         do {
             try container.workspace.subscriptions.upsert(s)

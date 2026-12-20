@@ -141,7 +141,7 @@ struct AlertTests {
         let history = HistoryStore(url: nil)
         let dispatcher = RecordingNotificationDispatcher()
         let clock = ManualClock(now)
-        var prefs = NotificationPreferences(systemNotifications: true)
+        let prefs = NotificationPreferences(systemNotifications: true)
         let store = EventStore(history: history, dispatcher: dispatcher, simulated: true, clock: clock, preferences: { prefs })
         let draft = EventDraft(category: .serverOffline, severity: .critical, title: LocalizedText("%@ is offline", raw: "Server Alpha"),
                                message: LocalizedText("Connection timed out."), dedupKey: "srv.offline.1", cooldownMinutes: 5)
@@ -152,9 +152,11 @@ struct AlertTests {
         #expect(store.unreadCount == 2)
         store.markAllRead()
         #expect(store.unreadCount == 0)
-        prefs.quietHours = QuietHours(enabled: false)
+        var reloadPrefs = prefs
+        reloadPrefs.quietHours = QuietHours(enabled: false)
+        let savedPrefs = reloadPrefs
         try? await Task.sleep(for: .milliseconds(200))
-        let reloaded = EventStore(history: history, dispatcher: dispatcher, simulated: true, clock: clock, preferences: { prefs })
+        let reloaded = EventStore(history: history, dispatcher: dispatcher, simulated: true, clock: clock, preferences: { savedPrefs })
         await reloaded.load()
         #expect(reloaded.events.count == 2)
         #expect(reloaded.events.allSatisfy { $0.isRead })

@@ -33,7 +33,7 @@ public final class SettingsStore {
     public func persist() {
         guard let data = try? JSONFileStore.encoder().encode(settings) else { return }
         let url = directory.settingsURL, writer = self.writer
-        Task { await writer.enqueue(data, to: url) }
+        writer.submit(data, to: url)
     }
 
     public func resetToDefaults() {

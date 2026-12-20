@@ -34,8 +34,16 @@ public enum SubscriptionMath {
 
     public static func isLive(_ s: Subscription, now: Date) -> Bool {
         guard s.isActive else { return false }
-        if let end = s.endDate, end < now, !s.autoRenew { return false }
+        let today = Calendar.current.startOfDay(for:now)
+        if !s.autoRenew, (s.endDate ?? s.nextRenewal) < today { return false }
         return true
+    }
+
+    private static func occurrence(_ s:Subscription, index:Int, calendar:Calendar) -> Date {
+        if s.cycle.advance(s.startDate,calendar:calendar) == s.nextRenewal {
+            return s.cycle.advance(s.startDate,by:index+1,calendar:calendar)
+        }
+        return s.cycle.advance(s.nextRenewal,by:index,calendar:calendar)
     }
 
     /// The next renewal on or after `now`. Auto-renewing subscriptions roll forward;
@@ -44,8 +52,8 @@ public enum SubscriptionMath {
         guard s.autoRenew else { return s.nextRenewal }
         var date = s.nextRenewal
         var guardCount = 0
-        while date < calendar.startOfDay(for: now), guardCount < 2_000 {
-            date = s.cycle.advance(date, calendar: calendar)
+        while date < calendar.startOfDay(for: now), guardCount < 50_000 {
+            date = occurrence(s,index:guardCount+1,calendar:calendar)
             guardCount += 1
         }
         return date
@@ -101,13 +109,14 @@ public enum SubscriptionMath {
                 if let end = s.endDate, d > end, !s.autoRenew { break }
                 dates.append(d)
             }
-            d = s.cycle.advance(d, calendar: calendar)
+            if !s.autoRenew { break }
             n += 1
+            d = s.cycle.advance(s.startDate, by: n, calendar: calendar)
         }
         return dates
     }
 
-    /// Actual charges per calendar month (per currency) over the last `months` months.
+    /// Scheduled charges per calendar month (per currency) over the last `months` months.
     public static func monthlySpend(_ subs: [Subscription], months: Int, now: Date, calendar: Calendar = .current) -> [MonthlySpend] {
         guard let thisMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) else { return [] }
         var out: [MonthlySpend] = []
@@ -115,9 +124,11 @@ public enum SubscriptionMath {
             guard let start = calendar.date(byAdding: .month, value: -offset, to: thisMonth),
                   let end = calendar.date(byAdding: .month, value: 1, to: start) else { continue }
             var byCurrency: [String: Decimal] = [:]
-            for s in subs where s.isActive || (s.endDate ?? .distantFuture) > start {
+            for s in subs where s.isActive || (s.endDate ?? .distantPast) > start {
                 for date in chargeDates(s, from: start, to: end, calendar: calendar) {
-                    byCurrency[s.currency, default: 0] += s.price(on: date)
+                    let day = calendar.startOfDay(for:date)
+                    let point = s.priceHistory.sorted { $0.date < $1.date }.last { calendar.startOfDay(for:$0.date) <= day }
+                    byCurrency[point?.currency ?? s.currency, default: 0] += point?.amount ?? s.price(on:date)
                 }
             }
             if byCurrency.isEmpty { out.append(MonthlySpend(month: start, currency: "—", amount: 0)) }
@@ -132,31 +143,20 @@ public enum SubscriptionMath {
               let end = calendar.date(byAdding: .month, value: 1, to: start) else { return [:] }
         var map: [Date: [Subscription]] = [:]
         for s in subs where s.isActive {
+            var index = 0
             var d = s.nextRenewal
-            var n = 0
-            // Walk backwards for past months, forwards for future ones.
-            while d >= end, n < 500 {
-                guard let prev = previous(d, cycle: s.cycle, calendar: calendar), prev >= s.startDate else { break }
-                d = prev; n += 1
+            while d >= end && index > -5000 && s.autoRenew {
+                index -= 1
+                d = occurrence(s,index:index,calendar:calendar)
             }
-            while d < end, n < 1_000 {
-                if d >= start { map[calendar.startOfDay(for: d), default: []].append(s) }
-                if !s.autoRenew && d >= s.nextRenewal { break }
-                d = s.cycle.advance(d, calendar: calendar); n += 1
+            while d < end && index < 50000 {
+                if d >= start && d >= s.startDate { map[calendar.startOfDay(for: d), default: []].append(s) }
+                guard s.autoRenew else { break }
+                index += 1
+                d = occurrence(s,index:index,calendar:calendar)
             }
         }
         return map
-    }
-
-    static func previous(_ date: Date, cycle: BillingCycle, calendar: Calendar) -> Date? {
-        switch cycle {
-        case .weekly: calendar.date(byAdding: .day, value: -7, to: date)
-        case .monthly: calendar.date(byAdding: .month, value: -1, to: date)
-        case .quarterly: calendar.date(byAdding: .month, value: -3, to: date)
-        case .semiannual: calendar.date(byAdding: .month, value: -6, to: date)
-        case .yearly: calendar.date(byAdding: .year, value: -1, to: date)
-        case .customDays(let d): calendar.date(byAdding: .day, value: -max(1, d), to: date)
-        }
     }
 
     public static func byCategory(_ subs: [Subscription], currency: String, now: Date) -> [(category: String, monthly: Decimal)] {

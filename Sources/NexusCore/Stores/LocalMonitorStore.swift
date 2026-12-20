@@ -58,7 +58,7 @@ public final class LocalMonitorStore {
     func tick() async {
         let options = LocalSamplingOptions(settings().privacy)
         let snap = await provider.sample(options: options)
-        ingest(snap)
+        if !Task.isCancelled { ingest(snap) }
     }
 
     /// Applies a snapshot: live buffers, history and threshold alerts. Internal for tests.

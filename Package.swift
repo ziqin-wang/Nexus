@@ -17,6 +17,7 @@ let package = Package(
         .target(
             name: "NexusCore",
             path: "Sources/NexusCore",
+            resources: [.copy("Prices.json")],
             linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("IOKit")]
         ),
         .executableTarget(

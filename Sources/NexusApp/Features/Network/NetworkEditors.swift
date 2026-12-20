@@ -182,7 +182,7 @@ struct ProbeEditor: View {
                     if baselineEnabled {
                         if probe.kind == .http { TextField(L("JSON path (empty = whole body)"), text: $baselinePath) }
                         TextField(L("Expected baseline"), text: $baselineText, prompt: Text(probe.kind == .dns ? "192.0.2.10,192.0.2.11" : L("value you expect")))
-                        if probe.role == .endToEnd {
+                        if container.mode == .simulation && probe.role == .endToEnd {
                             Toggle(L("Treat a match as evidence that the path is in use"), isOn: $probe.verifiesPath)
                             Text(L("Only enable this if the baseline uniquely identifies the path (for example, an egress identifier echoed by the destination). Links are shown as verified only while such a check passes."))
                                 .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
@@ -275,10 +275,14 @@ struct ProbeEditor: View {
             p.expectations = exps
             if p.role == .endToEnd, p.pathNodes.count < 2 { throw ValidationError.outOfRange("Path (choose at least two hops)") }
             if p.role != .endToEnd, case .path = p.scope { p.scope = .standalone }
-            try store.upsertProbe(p)
+            if p.kind == .tcp && p.target.port == nil { p.target.port = 443 }
+            p = try p.validated()
             if container.mode == .live && p.kind == .http && !authHeader.isEmpty {
-                try KeychainSecretStore(service: "local.nexus.NEXUS").setSecret(authHeader, for: LiveProbeProvider.secretKey(for: p.id))
+                guard p.target.url?.lowercased().hasPrefix("https://") == true, !InputValidator.hasControlCharacters(authHeader) else { throw ValidationError.invalidURL }
+                p.requiresHeader = true
+                try KeychainSecretStore(service: "local.nexus.NEXUS").setSecret(authHeader, for: LiveProbeProvider.secretKey(for:p))
             }
+            try store.upsertProbe(p)
             dismiss()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

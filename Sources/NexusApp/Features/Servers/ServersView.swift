@@ -490,6 +490,7 @@ struct ServerEditor: View {
                     TextField(L("Name"), text: $server.name, prompt: Text(L("Server Delta")))
                     Picker(L("SSH host (ssh_config name)"), selection: Binding(get: { server.sshAlias ?? "" }, set: { alias in
                         server.sshAlias = alias.isEmpty ? nil : alias
+                        server.useSystemAlias = !alias.isEmpty
                         if let h = container.workspace.ssh.host(alias: alias) {
                             if server.host.isEmpty { server.host = h.host }
                             if server.username.isEmpty { server.username = h.username }
@@ -521,7 +522,7 @@ struct ServerEditor: View {
                             .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                     }
                 } header: { Text(L("Authentication")) } footer: {
-                    Text(L("Password authentication is not used for background monitoring. Host keys are stored in NEXUS's own known_hosts (trust on first use)."))
+                    Text(L("Verify the host key in Terminal first. Alias mode uses the existing SSH configuration and its routes."))
                 }
                 Section {
                     Picker(L("Poll interval"), selection: $server.pollInterval) {
@@ -530,6 +531,9 @@ struct ServerEditor: View {
                     TextField(L("Tags"), text: $tagsText, prompt: Text(L("training, a100")))
                     Toggle(L("Collect NVIDIA GPU metrics (nvidia-smi)"), isOn: $server.collectGPU)
                     Toggle(L("Allow listing GPU compute processes"), isOn: $server.allowProcessList).disabled(!server.collectGPU)
+                    if server.sshAlias != nil {
+                        Toggle(L("Use system SSH alias and routes"), isOn: Binding(get:{ server.useSystemAlias == true },set:{ server.useSystemAlias = $0 }))
+                    }
                     Toggle(L("Monitoring enabled"), isOn: $server.monitoringEnabled)
                 } header: { Text(L("Monitoring")) }
                 Section {

@@ -159,6 +159,10 @@ public enum NetworkStatusEvaluator {
             verification = .unknown(reason: L("Awaiting path evidence"))
             for p in verifiers {
                 guard let last = (results[p.id] ?? []).last else { continue }
+                guard last.simulated else {
+                    verification = .unverified(reason:L("Configured link only. Node status alone cannot confirm that traffic uses this path."))
+                    continue
+                }
                 let age = now.timeIntervalSince(last.timestamp)
                 if last.outcome.isSuccess, last.baselineChecked, last.baselineMatched == true, age <= freshnessWindow(for: p) {
                     verification = .verified(evidence: L("“%@” matched its baseline", p.name), checkedAt: last.timestamp)

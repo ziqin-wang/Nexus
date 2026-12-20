@@ -28,9 +28,9 @@ struct AIUsageView: View {
         let now = Date()
         let tools = store.tools
         Page {
-            if store.records.isEmpty && store.quotas.isEmpty {
-                onboarding
-            } else {
+            OfflineUsageView()
+            if !store.records.isEmpty || !store.quotas.isEmpty {
+                Text(L("Manual and imported records · separate totals")).font(NX.Font.sectionTitle)
                 Notice(tone: .info, title: L("Where these numbers come from"),
                        message: L("Every figure carries a source label. Local and manually entered usage never implies how much server-side quota remains; remaining quota is shown only when the provider's own figures were entered as official."),
                        actionTitle: L("Help documentation"), action: { showHelp = true })
@@ -41,9 +41,9 @@ struct AIUsageView: View {
             }
         }
         .navigationTitle(L("AI Usage"))
-        .navigationSubtitle(L("%@ tools tracked", tools.count))
+        .navigationSubtitle("Claude Code · Codex")
         .toolbar {
-            ModeToolbarBadge()
+
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
                     .help(L("Help documentation"))
@@ -59,21 +59,6 @@ struct AIUsageView: View {
         .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !store.quotas.contains { $0.id == q.id }) }
         .sheet(isPresented: $showHelp) { AIUsageHelpView() }
         .onChange(of: router.newItemRequest) { editingRecord = newRecord() }
-    }
-
-    /// Empty page: no invented numbers, just the ways to start and the help documentation.
-    private var onboarding: some View {
-        Card {
-            EmptyStateView(symbol: "sparkles", title: L("No AI usage recorded yet"),
-                           message: L("NEXUS does not invent usage. Add your first record by hand, import a CSV you exported from a provider, or track a plan's quota. Read the help documentation first to choose the right source for each number.")) {
-                HStack(spacing: 8) {
-                    Button(L("Add Record…")) { editingRecord = newRecord() }.buttonStyle(.borderedProminent)
-                    Button(L("Import CSV…")) { importCSV() }
-                    Button(L("Add Quota…")) { editingQuota = AIQuota(tool: "", label: "", provenance: .manualEntry) }
-                }
-                Button(L("Help documentation")) { showHelp = true }.buttonStyle(.link)
-            }
-        }
     }
 
     private func importCSV() {

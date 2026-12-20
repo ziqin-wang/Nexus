@@ -20,6 +20,7 @@ public final class ServerStore {
     @ObservationIgnored private var activity: ActivityLevel = .foreground
     @ObservationIgnored private var idleSince: [String: Date] = [:]
     @ObservationIgnored private var idleNotified: Set<String> = []
+    @ObservationIgnored private var inFlight = Set<UUID>()
     @ObservationIgnored private var running = false
     @ObservationIgnored public var offlineThreshold = 2
     @ObservationIgnored public static let liveCapacity = 360
@@ -55,7 +56,7 @@ public final class ServerStore {
     private func persist() {
         guard let data = try? files.encode(servers) else { return }
         let url = files.url(Self.fileName), writer = self.writer
-        Task { await writer.enqueue(data, to: url) }
+        writer.submit(data, to: url)
     }
 
     // MARK: Lifecycle
@@ -113,16 +114,21 @@ public final class ServerStore {
 
     func poll(_ id: UUID) async {
         guard let server = servers.first(where: { $0.id == id }), server.monitoringEnabled else { return }
+        guard !inFlight.contains(id), inFlight.count < 3, !Task.isCancelled else { return }
+        inFlight.insert(id)
+        defer { inFlight.remove(id) }
         var rt = runtime[id] ?? ServerRuntime()
         rt.lastAttempt = clock.now
         if case .notMonitored = rt.state { rt.state = .connecting }
         runtime[id] = rt
         do {
             let snap = try await provider.collect(server)
+            guard !Task.isCancelled, servers.contains(server) else { return }
             handleSuccess(server, snap)
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, servers.contains(server) else { return }
             handleFailure(server, error)
         }
     }

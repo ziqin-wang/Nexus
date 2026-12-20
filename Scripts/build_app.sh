@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
 APP="build/NEXUS.app"
+if [ "$CONFIG" = "debug" ]; then APP="build/Debug/NEXUS.app"; fi
 
 echo "▸ Building ($CONFIG, arm64)…"
 swift build -c "$CONFIG" --arch arm64 --product NEXUS
@@ -15,11 +16,16 @@ if [ ! -f Resources/AppIcon.icns ]; then
   swift Scripts/make_icon.swift Resources
 fi
 
-echo "▸ Assembling $APP…"
-rm -rf "$APP"
+echo "▸ Assembling ${APP}…"
+TARGET="$APP"
+mkdir -p "$(dirname "$TARGET")"
+STAGE="$(mktemp -d "$(dirname "$TARGET")/.nexus.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/NEXUS.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/NEXUS" "$APP/Contents/MacOS/NEXUS"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Sources/NexusCore/Prices.json "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 # Declared localizations let AppKit localise its own menus (Edit, Window…) for each language.
@@ -33,5 +39,11 @@ echo "▸ Signing (ad-hoc, hardened runtime)…"
 codesign --force --sign - --options runtime --timestamp=none "$APP"
 codesign --verify --strict "$APP"
 
+if [ -e "$TARGET" ]; then mv "$TARGET" "$STAGE/old.app"; fi
+if ! mv "$APP" "$TARGET"; then
+  if [ -d "$STAGE/old.app" ]; then mv "$STAGE/old.app" "$TARGET"; fi
+  exit 1
+fi
+APP="$TARGET"
 SIZE=$(du -sh "$APP" | cut -f1)
 echo "✓ $APP ($SIZE)"

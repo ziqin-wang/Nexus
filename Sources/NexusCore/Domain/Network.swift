@@ -256,6 +256,7 @@ public struct ProbeConfig: Codable, Identifiable, Sendable, Hashable {
     public var notify: Bool
     public var cooldownMinutes: Double
     /// Off by default. Live probes never run unless the user enables them.
+    public var requiresHeader: Bool?
     public var enabled: Bool
 
     public init(id: UUID = UUID(), name: String, kind: ProbeKind, role: ProbeRole, scope: ProbeScope, target: ProbeTarget, ipFamily: IPFamily = .any, interval: TimeInterval = 60, timeout: TimeInterval = 5, expectations: [Expectation] = [], failureThreshold: Int = 3, baseline: String? = nil, verifiesPath: Bool = false, notify: Bool = true, cooldownMinutes: Double = 30, enabled: Bool = false) {
@@ -287,7 +288,10 @@ public struct ProbeConfig: Codable, Identifiable, Sendable, Hashable {
         copy.name = try InputValidator.displayName(name, field: "Check name")
         switch kind {
         case .http:
-            copy.target.url = try InputValidator.httpURL(target.url ?? "").absoluteString
+            let endpoint = try InputValidator.httpURL(target.url ?? "")
+            guard endpoint.query == nil && endpoint.fragment == nil else { throw ValidationError.invalidURL }
+            copy.target.url = endpoint.absoluteString
+            copy.ipFamily = .any
             copy.target.host = URL(string: copy.target.url ?? "")?.host ?? ""
         case .tcp:
             copy.target.host = try InputValidator.host(target.host)

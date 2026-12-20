@@ -32,8 +32,14 @@ public struct KeychainSecretStore: SecretStore {
     }
 
     public func setSecret(_ value: String?, for key: String) throws {
-        SecItemDelete(query(key) as CFDictionary)
-        guard let value, !value.isEmpty else { return }
+        guard let value, !value.isEmpty else {
+            let status = SecItemDelete(query(key) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw SQLiteError(code:status,message:"Keychain delete failed") }
+            return
+        }
+        let update = SecItemUpdate(query(key) as CFDictionary,[kSecValueData as String:Data(value.utf8)] as CFDictionary)
+        if update == errSecSuccess { return }
+        guard update == errSecItemNotFound else { throw SQLiteError(code:update,message:"Keychain update failed") }
         var q = query(key)
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

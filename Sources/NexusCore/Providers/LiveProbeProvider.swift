@@ -14,6 +14,7 @@ public final class LiveProbeProvider: ProbeProvider, @unchecked Sendable {
         self.gate = gate
         self.secrets = secrets
         let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -23,7 +24,9 @@ public final class LiveProbeProvider: ProbeProvider, @unchecked Sendable {
         session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }
 
-    public static func secretKey(for probeID: UUID) -> String { "probe.\(probeID.uuidString).header" }
+    public static func secretKey(for probe:ProbeConfig) -> String {
+        "probe.\(probe.id.uuidString)." + digest(Data((probe.target.url ?? "").utf8))
+    }
 
     public func observe(_ probe: ProbeConfig) async -> ProbeObservation {
         let method = "\(probe.kind.title) · \(probe.ipFamily == .any ? "auto" : probe.ipFamily.title)"
@@ -117,12 +120,22 @@ public final class LiveProbeProvider: ProbeProvider, @unchecked Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: probe.timeout)
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
-        if let header = secrets.secret(for: Self.secretKey(for: probe.id)) {
+        if probe.requiresHeader == true {
+            guard let header = secrets.secret(for:Self.secretKey(for:probe)), !header.isEmpty else {
+                return ProbeObservation(failure:.permissionDenied,method:method)
+            }
+            guard url.scheme == "https" else { return ProbeObservation(failure:.other("Authorization requires HTTPS"),method:method) }
             request.setValue(header, forHTTPHeaderField: "Authorization")
         }
         let start = DispatchTime.now()
         do {
-            let (data, response) = try await session.data(for: request)
+            let (bytes, response) = try await session.bytes(for: request)
+            var data = Data()
+            defer { bytes.task.cancel() }
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count == 256 * 1024 { break }
+            }
             let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
             let code = (response as? HTTPURLResponse)?.statusCode
             return ProbeObservation(latencyMs: ms, statusCode: code, body: data.prefix(256 * 1_024), method: method)

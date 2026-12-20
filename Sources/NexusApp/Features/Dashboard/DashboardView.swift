@@ -40,13 +40,13 @@ struct DashboardView: View {
         let tone: Tone = critical > 0 ? .critical : (warnings > 0 ? .warning : .good)
         let headline: String = critical > 0
             ? LP("%@ critical issue needs attention", "%@ critical issues need attention", critical)
-            : (warnings > 0 ? LP("%@ warning to review", "%@ warnings to review", warnings) : L("All systems nominal"))
+            : (warnings > 0 ? LP("%@ warning to review", "%@ warnings to review", warnings) : L("No active alerts"))
         return HStack(alignment: .center, spacing: NX.Space.m) {
             Image(systemName: tone.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(tone.color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline).font(NX.Font.pageTitle)
                 Text(container.mode == .simulation
-                     ? L("Simulation mode · servers, network checks and records below are fictional")
+                     ? L("Simulation · servers, checks and experiments only")
                      : L("Live mode · showing sources you configured"))
                     .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
             }
@@ -112,12 +112,12 @@ struct HealthCard: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: NX.Space.s)], spacing: NX.Space.s) {
                     tile(L("This Mac"), value: container.local.latest?.cpu.value.map { NXFormat.percent($0.total) } ?? "—", detail: L("CPU · %@", memoryText),
                          tone: Tone.load(container.local.latest?.cpu.value?.total, warn: 0.85), module: .localMonitor)
-                    tile(L("Servers"), value: "\(w.servers.onlineCount)/\(w.servers.monitored.count)", detail: w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
+                    tile(L("Servers"), value: "\(w.servers.onlineCount)/\(w.servers.monitored.count)", detail: w.servers.monitored.isEmpty ? L("Not monitored") : w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
                          tone: w.servers.offlineCount > 0 ? .critical : (w.servers.monitored.isEmpty ? .neutral : .good), module: .servers)
                     tile(L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", detail: gpu.total > 0 ? L("busy · %@ idle", gpu.idle) : L("none reporting"),
                          tone: gpu.total == 0 ? .neutral : .good, module: .servers)
-                    tile(L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)", detail: net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing"),
-                         tone: w.network.isPaused ? .paused : (net.issueCount > 0 ? .warning : (net.totalChecks == 0 ? .neutral : .good)), module: .network)
+                    tile(L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)", detail: net.totalChecks == net.checksPaused ? L("Paused") : net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing"),
+                         tone: w.network.isPaused || net.totalChecks == net.checksPaused ? .paused : (net.issueCount > 0 ? .warning : (net.totalChecks == 0 ? .neutral : .good)), module: .network)
                     tile(L("Experiments"), value: "\(w.research.running.count)", detail: L("running"), tone: .info, module: .research)
                     tile(L("Renewals"), value: "\(w.subscriptions.upcoming(days: 7).count)", detail: L("within 7 days"), tone: .neutral, module: .subscriptions)
                 }
@@ -223,7 +223,7 @@ struct AttentionCard: View {
                         Image(systemName: "checkmark.seal.fill").font(.system(size: 20)).foregroundStyle(NX.good)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("Nothing needs attention")).font(NX.Font.bodyMedium)
-                            Text(L("Servers, checks and resources are within thresholds.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+                            Text(L("Only enabled sources with recent data contribute to health.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                         }
                     }
                     .padding(.vertical, NX.Space.m)
@@ -523,7 +523,7 @@ struct RenewalsCard: View {
         let upcoming = store.upcoming(days: 30)
         Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("Upcoming renewals"), symbol: "creditcard", module: .subscriptions, simulated: container.mode == .simulation)
+                DashCardHeader(title: L("Upcoming renewals"), symbol: "creditcard", module: .subscriptions, simulated: false)
                 if upcoming.isEmpty {
                     Text(L("Nothing renews in the next 30 days.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
@@ -564,13 +564,15 @@ struct AIUsageCard: View {
     var body: some View {
         let store = container.workspace.ai
         let now = Date()
-        let daily = AIUsageMath.daily(store.records, days: 14, now: now)
+        let local = container.usage.snapshot
+        let daily = container.usage.enabled ? local.daily : AIUsageMath.daily(store.records, days: 14, now: now)
         let tools = Array(Set(daily.map(\.tool))).sorted()
         Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: container.mode == .simulation)
+                DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(NXFormat.compact(Double(store.todayTokens()))).font(NX.Font.metricL)
+                    let today = daily.filter { Calendar.current.isDateInToday($0.day) }
+                    Text(today.isEmpty ? "—" : NXFormat.compact(Double(today.map(\.tokens).reduce(0,+)))).font(NX.Font.metricL)
                     Text(L("tokens today")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
                 if daily.isEmpty {

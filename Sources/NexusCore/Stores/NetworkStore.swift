@@ -54,13 +54,13 @@ public final class NetworkStore {
     private func persistTopology() {
         guard let data = try? files.encode(topology) else { return }
         let url = files.url("topology.json"), writer = self.writer
-        Task { await writer.enqueue(data, to: url) }
+        writer.submit(data, to: url)
     }
 
     private func persistProbes() {
         guard let data = try? files.encode(probes) else { return }
         let url = files.url("probes.json"), writer = self.writer
-        Task { await writer.enqueue(data, to: url) }
+        writer.submit(data, to: url)
     }
 
     // MARK: Scheduling
@@ -108,7 +108,9 @@ public final class NetworkStore {
 
     private func delay(_ id: UUID) -> Double {
         guard let p = probes.first(where: { $0.id == id }) else { return 60 }
-        return RefreshPolicy.remoteInterval(base: p.interval, activity: activity, settings: settings().refresh, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let base = RefreshPolicy.remoteInterval(base: p.interval, activity: activity, settings: settings().refresh, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let failures = results[id]?.reversed().prefix(while:{ !$0.outcome.isSuccess }).count ?? 0
+        return ExponentialBackoff(base:max(p.interval,base),maximum:max(p.interval,900)).delay(afterFailures:max(0,failures-p.failureThreshold+1))
     }
 
     public func runNow(_ id: UUID) {
@@ -121,7 +123,7 @@ public final class NetworkStore {
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         let observation = await provider.observe(probe)
-        guard probes.contains(where: { $0.id == id }) else { return }
+        guard !Task.isCancelled, probes.contains(probe), (!isPaused || manual) else { return }
         let result = ExpectationEvaluator.evaluate(probe: probe, observation: observation, scopeDescription: scopeDescription(probe.scope),
                                                    at: clock.now, simulated: provider.isSimulated)
         record(result, for: probe)
@@ -147,7 +149,7 @@ public final class NetworkStore {
         let simulated = provider.isSimulated
         if probe.notify {
             if case .down(let n) = health, !(previous.map(isDown) ?? false) {
-                let reason: LocalizedText = result.error ?? result.failures.first ?? LocalizedText("Check failed")
+                let reason: LocalizedText = simulated ? (result.error ?? result.failures.first ?? LocalizedText("Check failed")) : LocalizedText("Check failed")
                 post(EventDraft(category: .networkCheck, severity: probe.role == .reachability ? .critical : .warning,
                                 title: LocalizedText("%@ is failing", raw: probe.name),
                                 message: LocalizedText(simulated ? "%@ consecutive failures (simulated). %@" : "%@ consecutive failures. %@", [.raw("\(n)"), .nested(reason)]),
@@ -158,12 +160,12 @@ public final class NetworkStore {
                                 sourceID: probe.id.uuidString, dedupKey: "probe.up.\(probe.id)", cooldownMinutes: 1))
             }
         }
-        if result.baselineChecked, let matched = result.baselineMatched {
+        if probe.notify, result.baselineChecked, let matched = result.baselineMatched {
             let before = lastBaseline[probe.id]
             lastBaseline[probe.id] = matched
             if !matched && before != false {
                 post(EventDraft(category: .baselineChange, severity: .warning, title: LocalizedText("Baseline changed: %@", raw: probe.name),
-                                message: LocalizedText(simulated ? "Observed “%@”, expected “%@” (simulated)." : "Observed “%@”, expected “%@”.", raw: result.observedValue ?? "—", probe.baseline ?? ""),
+                                message: LocalizedText(simulated ? "Observed “%@”, expected “%@” (simulated)." : "Observed “%@”, expected “%@”.", raw: simulated ? result.observedValue ?? "—" : "•••", simulated ? probe.baseline ?? "" : "•••"),
                                 sourceID: probe.id.uuidString, dedupKey: "probe.baseline.\(probe.id)", cooldownMinutes: probe.cooldownMinutes))
             }
         }
@@ -327,6 +329,7 @@ public final class NetworkStore {
         guard doc.nodes.count <= 500, doc.edges.count <= 2_000 else { throw ValidationError.outOfRange("Topology size") }
         for n in doc.nodes { _ = try InputValidator.displayName(n.name, field: "Node name", maxLength: 40) }
         let ids = Set(doc.nodes.map(\.id))
+        guard ids.count == doc.nodes.count, Set(doc.edges.map(\.id)).count == doc.edges.count else { throw ValidationError.invalidPath }
         var clean = doc
         clean.edges = doc.edges.filter { ids.contains($0.from) && ids.contains($0.to) && $0.from != $0.to }
         updateTopology { $0 = clean }

@@ -19,13 +19,13 @@ struct SSHView: View {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return store.hosts }
         return store.hosts.filter { h in
-            [h.name, h.host, h.username, h.group, h.tags.joined(separator: " ")].contains { $0.lowercased().contains(q) }
+            [h.name, h.configName, h.host, h.username, h.group, h.tags.joined(separator: " ")].contains { $0.lowercased().contains(q) }
         }
     }
 
     var body: some View {
         @Bindable var router = router
-        let selected = store.hosts.first { $0.id == router.selectedHost } ?? filtered.first
+        let selected = filtered.first { $0.id == router.selectedHost } ?? filtered.first
         HStack(spacing: 0) {
             hostList(selected: selected?.id)
                 .frame(width: 300)
@@ -36,7 +36,7 @@ struct SSHView: View {
                         .id(h.id)
                 } else {
                     EmptyStateView(symbol: "terminal", title: L("No SSH hosts"),
-                                   message: L("Add hosts manually. NEXUS never imports your ssh_config or reads private keys.")) {
+                                   message: L("Add a host or import selected SSH entries in Live mode. Private keys stay with SSH.")) {
                         Button(L("Add Host…")) { editing = SSHHost(name: "", host: "", username: "") }.buttonStyle(.borderedProminent)
                     }
                     .frame(maxHeight: .infinity)

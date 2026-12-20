@@ -138,7 +138,7 @@ struct GeneralSettings: View {
         .sheet(isPresented: $showLiveSheet) { LiveModeSheet() }
         .confirmationDialog(L("Reset simulation data?"), isPresented: $confirmReset) {
             Button(L("Reset"), role: .destructive) { Task { try? await container.resetSimulationData(); toasts.show(L("Simulation data restored")) } }
-        } message: { Text(L("Restores the fictional servers, SSH hosts, topology and experiments. AI usage and subscriptions are cleared, since they only hold your own records. Live data is not affected.")) }
+        } message: { Text(L("Restore demo infrastructure and experiments. Keep subscriptions, AI records and Live data.")) }
     }
 }
 
@@ -163,7 +163,7 @@ struct LiveModeSheet: View {
                 IconTile(symbol: "bolt.shield", color: NX.warning, size: 36)
                 Text(L("Enable Live mode")).font(NX.Font.pageTitle)
             }
-            Text(L("Live mode uses a separate, initially empty workspace. Nothing is contacted until you add a source and turn it on. Once you do:"))
+            Text(L("Live mode has a separate workspace. Previously enabled checks resume. Imported items start paused."))
                 .font(NX.Font.body).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 bullet("server.rack", L("Servers you enable are polled over SSH with one fixed, read-only query, using your SSH agent or the key file you chose."))
@@ -355,6 +355,7 @@ struct PrivacySettingsView: View {
     @State private var includeDetails = false
     @State private var footprint: (local: (Int, Int, Int), workspace: (Int, Int, Int))?
     @State private var importError: String?
+    @State private var showInfrastructure = false
     @State private var confirmImport: Data?
     @State private var confirmErase = false
 
@@ -373,6 +374,9 @@ struct PrivacySettingsView: View {
                     Button(L("Export Configuration…")) { export() }
                     Button(L("Import Configuration…")) { pickImport() }
                 }
+                Button(L("Import servers and topology…")) { showInfrastructure = true }
+                    .disabled(container.mode != .live)
+                if container.mode != .live { Text(L("Switch to Live mode first.")).foregroundStyle(.secondary) }
                 Text(L("Secrets are never exported. Imported servers and checks arrive switched off."))
                     .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
             } header: { Text(L("Export & import")) }
@@ -389,6 +393,7 @@ struct PrivacySettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented:$showInfrastructure) { InfrastructureSheet() }
         .task { footprint = await container.storageFootprint() }
         .alert(L("Import failed"), isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
             Button(L("OK")) {}

@@ -22,7 +22,7 @@ struct ListDocument<Element: Codable & Sendable> {
     func save(_ list: [Element]) {
         guard let data = try? files.encode(list) else { return }
         let url = files.url(name), writer = self.writer
-        Task { await writer.enqueue(data, to: url) }
+        writer.submit(data, to: url)
     }
 }
 
@@ -147,12 +147,18 @@ public final class SubscriptionStore {
         var valid = try s.validated()
         if let i = subscriptions.firstIndex(where: { $0.id == valid.id }) {
             let old = subscriptions[i]
-            if old.price != valid.price {
+            if old.currency != valid.currency {
+                valid.priceHistory = old.priceHistory.map { point in
+                    var copy = point
+                    copy.currency = point.currency ?? old.currency
+                    return copy
+                } + [PricePoint(date: clock.now, amount: valid.price)]
+            } else if old.price != valid.price {
                 valid.priceHistory = old.priceHistory + [PricePoint(date: clock.now, amount: valid.price)]
             }
             subscriptions[i] = valid
         } else {
-            if valid.priceHistory.isEmpty { valid.priceHistory = [PricePoint(date: valid.startDate, amount: valid.price)] }
+            if valid.priceHistory.count <= 1 { valid.priceHistory = [PricePoint(date: valid.startDate, amount: valid.price)] }
             subscriptions.append(valid)
         }
         doc.save(subscriptions)
@@ -389,7 +395,7 @@ public final class ResearchStore {
                 defer { try? handle.close() }
                 let size = try handle.seekToEnd()
                 try handle.seek(toOffset: size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0)
-                let data = try handle.readToEnd() ?? Data()
+                let data = try handle.read(upToCount:maxBytes) ?? Data()
                 return .success(String(decoding: data, as: UTF8.self))
             } catch {
                 return .failure(error)

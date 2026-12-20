@@ -91,7 +91,7 @@ public enum NXFormat {
 
     public static func currency(_ amount: Decimal?, code: String) -> String {
         guard let amount else { return "—" }
-        return amount.formatted(.currency(code: code).precision(.fractionLength(0...2)).locale(locale))
+        return amount.formatted(.currency(code: code).precision(.fractionLength(2)).locale(locale))
     }
 
     public static func temperature(_ celsius: Double?) -> String {

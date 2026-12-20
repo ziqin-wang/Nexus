@@ -1,3 +1,4 @@
+import os
 import Foundation
 
 /// The single place NEXUS stores runtime data. Directories are created 0700 and files 0600.
@@ -99,7 +100,7 @@ public struct JSONFileStore: Sendable {
 
 /// Coalesces document writes off the main thread. A burst of edits produces one write.
 public actor DocumentWriter {
-    private var pending: [URL: Data] = [:]
+    private nonisolated let pending = OSAllocatedUnfairLock(initialState: [URL: Data]())
     private var flushTask: Task<Void, Never>?
     private let delay: Double
 
@@ -108,7 +109,15 @@ public actor DocumentWriter {
     }
 
     public func enqueue(_ data: Data, to url: URL) {
-        pending[url] = data
+        submit(data, to: url)
+    }
+
+    public nonisolated func submit(_ data: Data, to url: URL) {
+        pending.withLock { $0[url] = data }
+        Task { await schedule() }
+    }
+
+    private func schedule() {
         guard flushTask == nil else { return }
         flushTask = Task { [delay] in
             _ = await Task.pause(seconds: delay)
@@ -119,15 +128,14 @@ public actor DocumentWriter {
     public func flush() {
         flushTask?.cancel()
         flushTask = nil
-        let batch = pending
-        pending.removeAll()
+        let batch = pending.withLock { batch in defer { batch.removeAll() }; return batch }
         for (url, data) in batch {
             do {
                 try DataDirectory.ensureDirectory(url.deletingLastPathComponent())
                 try data.write(to: url, options: [.atomic])
                 DataDirectory.restrictFile(url)
             } catch {
-                NXLog.storage.error("Document write failed: \(error.localizedDescription, privacy: .public)")
+                NXLog.storage.error("Document write failed")
             }
         }
     }

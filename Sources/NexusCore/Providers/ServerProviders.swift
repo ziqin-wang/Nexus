@@ -41,15 +41,25 @@ public enum SSHInvocation {
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=\(connectTimeout)",
             "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
-            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "StrictHostKeyChecking=yes",
             "-o", "UserKnownHostsFile=\"\(knownHostsPath)\"",
             "-o", "GlobalKnownHostsFile=/dev/null",
+            "-o", "UpdateHostKeys=no",
             "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
             "-o", "ControlMaster=no", "-o", "ControlPath=none",
             "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
             "-o", "LogLevel=ERROR",
             "-p", String(s.port), "-l", s.username,
         ]
+        if s.useSystemAlias == true, let alias = s.sshAlias {
+            // Resolve the user's existing route. Never retry with the literal address.
+            return ["-T","-x","-a","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",
+                    "-o","UpdateHostKeys=no","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no",
+                    "-o","ForwardAgent=no","-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no",
+                    "-o","ControlMaster=no","-o","ControlPath=none","-o","ConnectTimeout=8",
+                    "-o","RequestTTY=no","-o","RemoteCommand=none","--",alias,
+                    RemoteQuery.remoteCommand(includeGPU:s.collectGPU,includeProcesses:s.allowProcessList)]
+        }
         if case .identityFile(let path) = s.auth { args += ["-i", path, "-o", "IdentitiesOnly=yes"] }
         args += ["--", s.host, RemoteQuery.remoteCommand(includeGPU: s.collectGPU, includeProcesses: s.allowProcessList)]
         return args
@@ -60,9 +70,10 @@ public enum SSHInvocation {
         if e.contains("permission denied") || e.contains("authentication") { return .authentication }
         if e.contains("timed out") { return .timeout }
         if e.contains("could not resolve") || e.contains("no route") || e.contains("connection refused") || e.contains("unreachable") {
-            return .unreachable(firstLine(output.stderr))
+            return .unreachable("SSH")
         }
-        return .remoteFailure("exit \(output.status): \(firstLine(output.stderr))")
+        if e.contains("host key") { return .remoteFailure("请先在终端核验 SSH 主机密钥") }
+        return .remoteFailure("exit \(output.status)")
     }
 
     /// First line of stderr, trimmed and length-limited, for display only.
@@ -89,7 +100,9 @@ public struct SSHServerProvider: ServerMetricsProvider {
         try gate.authorize(.remoteMonitoring)
         let args: [String]
         do {
-            args = try SSHInvocation.monitoringArguments(server: server, knownHostsPath: knownHostsPath)
+            args = try SSHInvocation.monitoringArguments(server: server, knownHostsPath: knownHostsPath).map {
+                $0.hasPrefix("UserKnownHostsFile=") ? $0 + " ~/.ssh/known_hosts" : $0
+            }
         } catch {
             throw ServerCollectionError.invalidConfiguration(error.localizedDescription)
         }

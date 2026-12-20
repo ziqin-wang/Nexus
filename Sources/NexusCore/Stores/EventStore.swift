@@ -57,7 +57,7 @@ public final class EventStore {
     public func post(_ draft: EventDraft) -> NexusEvent? {
         let now = clock.now
         let event = NexusEvent(date: now, category: draft.category, severity: draft.severity, title: draft.title.english, message: draft.message.english,
-                               sourceID: draft.sourceID, dedupKey: draft.dedupKey, simulated: simulated,
+                               sourceID: draft.sourceID, dedupKey: draft.dedupKey, simulated: simulated && draft.category != .localResource && draft.category != .subscriptionDue,
                                titleText: draft.title, messageText: draft.message)
         let policy = AlertPolicy(preferences: preferences())
         switch policy.evaluate(event, lastEmitted: lastEmitted[draft.dedupKey], cooldownOverride: draft.cooldownMinutes, now: now) {

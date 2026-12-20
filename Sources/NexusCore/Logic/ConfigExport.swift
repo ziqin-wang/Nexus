@@ -37,6 +37,11 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
         b.includesConnectionDetails = false
         b.servers = servers.map { s in
             var s = s
+            s.name = Self.redacted
+            s.sshAlias = nil
+            s.tags = []
+            s.notes = ""
+            s.port = 22
             s.host = Self.redacted
             s.username = Self.redacted
             if case .identityFile = s.auth { s.auth = .identityFile(path: Self.redacted) }
@@ -45,23 +50,41 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
         }
         b.sshHosts = sshHosts.map { h in
             var h = h
+            h.name = Self.redacted
+            h.alias = nil
+            h.group = ""
+            h.notes = ""
+            h.tags = []
+            h.port = 22
             h.host = Self.redacted
             h.username = Self.redacted
             h.identityFile = h.identityFile == nil ? nil : Self.redacted
             return h
         }
+        b.topology = TopologyDocument(name:Self.redacted)
         b.probes = probes.map { p in
             var p = p
-            p.target = ProbeTarget(host: Self.redacted, port: p.target.port, url: p.target.url == nil ? nil : Self.redacted)
+            p.name = Self.redacted
+            p.scope = .standalone
+            p.expectations = []
+            p.target = ProbeTarget(host: Self.redacted, port: nil, url: p.target.url == nil ? nil : Self.redacted)
             p.baseline = p.baseline == nil ? nil : Self.redacted
             p.enabled = false
             return p
         }
         b.research = research.map { t in
             var t = t
-            if case .localFile = t.logSource { t.logSource = .localFile(path: Self.redacted) }
+            t.logSource = .none
+            t.notes = ""
+            t.resultSummary = ""
+            t.tags = []
+            t.metrics = []
+            t.name = Self.redacted
+            t.project = Self.redacted
             return t
         }
+        b.subscriptions = subscriptions.map { var s = $0; s.paymentNote = ""; s.notes = ""; return s }
+        b.aiRecords = aiRecords.map { var r = $0; r.note = ""; return r }
         return b
     }
 

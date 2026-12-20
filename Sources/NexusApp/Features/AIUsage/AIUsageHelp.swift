@@ -23,7 +23,7 @@ struct AIUsageHelpView: View {
                 VStack(alignment: .leading, spacing: NX.Space.l) {
                     section(L("What this page does"), symbol: "sparkles", [
                         L("NEXUS keeps a local log of how you use AI tools. It never signs in to a provider, never reads browser data or tokens, and never calls private APIs."),
-                        L("Nothing appears here until you add it: by hand, by importing a CSV you exported, or later through an official interface you authorise."),
+                        L("Grant access for offline, incremental Claude Code and Codex usage. Manual and CSV entries stay separate."),
                     ])
                     section(L("Adding a record"), symbol: "square.and.pencil", [
                         L("Tool: the product name exactly as you want it grouped, for example the assistant or code model you use."),

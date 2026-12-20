@@ -45,15 +45,15 @@ public enum BillingCycle: Codable, Sendable, Hashable {
         }
     }
 
-    public func advance(_ date: Date, calendar: Calendar = .current) -> Date {
+    public func advance(_ date: Date, by n: Int = 1, calendar: Calendar = .current) -> Date {
         let next: Date?
         switch self {
-        case .weekly: next = calendar.date(byAdding: .day, value: 7, to: date)
-        case .monthly: next = calendar.date(byAdding: .month, value: 1, to: date)
-        case .quarterly: next = calendar.date(byAdding: .month, value: 3, to: date)
-        case .semiannual: next = calendar.date(byAdding: .month, value: 6, to: date)
-        case .yearly: next = calendar.date(byAdding: .year, value: 1, to: date)
-        case .customDays(let d): next = calendar.date(byAdding: .day, value: max(1, d), to: date)
+        case .weekly: next = calendar.date(byAdding: .day, value: 7 * n, to: date)
+        case .monthly: next = calendar.date(byAdding: .month, value: 1 * n, to: date)
+        case .quarterly: next = calendar.date(byAdding: .month, value: 3 * n, to: date)
+        case .semiannual: next = calendar.date(byAdding: .month, value: 6 * n, to: date)
+        case .yearly: next = calendar.date(byAdding: .year, value: 1 * n, to: date)
+        case .customDays(let d): next = calendar.date(byAdding: .day, value: min(3650, max(1, d)) * n, to: date)
         }
         return next ?? date.addingTimeInterval(86_400 * 30)
     }
@@ -62,6 +62,7 @@ public enum BillingCycle: Codable, Sendable, Hashable {
 public struct PricePoint: Codable, Sendable, Hashable, Identifiable {
     public var date: Date
     public var amount: Decimal
+    public var currency: String?
     public var id: Date { date }
 
     public init(date: Date, amount: Decimal) {
@@ -117,7 +118,7 @@ public struct Subscription: Codable, Identifiable, Sendable, Hashable {
         copy.name = try InputValidator.displayName(name, field: "Service name")
         copy.plan = try InputValidator.optionalText(plan, field: "Plan", maxLength: 80)
         copy.currency = try InputValidator.currencyCode(currency)
-        guard price >= 0, price < 1_000_000 else { throw ValidationError.outOfRange("Price") }
+        guard price >= 0, price < 1_000_000_000 else { throw ValidationError.outOfRange("Price") }
         if case .customDays(let d) = cycle, !(1...3_650).contains(d) { throw ValidationError.outOfRange("Cycle") }
         copy.category = try InputValidator.displayName(category.isEmpty ? "Other" : category, field: "Category", maxLength: 40)
         copy.paymentNote = try InputValidator.optionalText(paymentNote, field: "Payment note", maxLength: 200)

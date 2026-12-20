@@ -38,6 +38,14 @@ public struct SystemCommandRunner: CommandRunner {
         }
     }
 
+    private static func drain(_ handle:FileHandle, limit:Int) -> Data {
+        var output = Data()
+        while let part = try? handle.read(upToCount:65536), !part.isEmpty {
+            output.append(part.prefix(limit-output.count))
+        }
+        return output
+    }
+
     private static func launch(_ box: ProcessBox, executable: String, arguments: [String]) async throws -> ProcessOutput {
         let process = box.process
         process.executableURL = URL(fileURLWithPath: executable)
@@ -53,19 +61,23 @@ public struct SystemCommandRunner: CommandRunner {
             let stderr = LockedValue(Data())
             group.enter(); group.enter(); group.enter()
             DispatchQueue.global(qos: .utility).async {
-                let d = out.fileHandleForReading.readDataToEndOfFile()
+                let d = drain(out.fileHandleForReading,limit:maxOutputBytes)
                 stdout.set(d.prefix(maxOutputBytes))
                 group.leave()
             }
             DispatchQueue.global(qos: .utility).async {
-                let d = err.fileHandleForReading.readDataToEndOfFile()
+                let d = drain(err.fileHandleForReading,limit:16384)
                 stderr.set(d.prefix(16 * 1_024))
                 group.leave()
             }
             process.terminationHandler = { _ in group.leave() }
             do {
+                try Task.checkCancellation()
                 try process.run()
+                if Task.isCancelled && process.isRunning { process.terminate() }
             } catch {
+                try? out.fileHandleForWriting.close()
+                try? err.fileHandleForWriting.close()
                 continuation.resume(throwing: error)
                 return
             }

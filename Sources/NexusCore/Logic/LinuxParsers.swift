@@ -13,7 +13,7 @@ public enum LinuxParsers {
         let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
         guard parts.first == "cpu", parts.count >= 5 else { return nil }
         let values = parts.dropFirst().prefix(8).compactMap { UInt64($0) }
-        guard values.count >= 4 else { return nil }
+        guard values.count == min(8,parts.count-1), values.allSatisfy({ $0 <= UInt64.max/8 }) else { return nil }
         let idle = values[3] + (values.count > 4 ? values[4] : 0) // idle + iowait
         let total = values.reduce(0, +)
         return CPUTicks(busy: total - idle, total: total)
@@ -32,7 +32,7 @@ public enum LinuxParsers {
             let parts = line.split(separator: ":", maxSplits: 1)
             guard parts.count == 2 else { continue }
             let number = parts[1].split(separator: " ").first.flatMap { UInt64($0) }
-            if let number { values[String(parts[0])] = number * 1_024 }
+            if let number, number <= UInt64.max/4096 { values[String(parts[0])] = number * 1_024 }
         }
         guard let total = values["MemTotal"], total > 0 else { return nil }
         let available = values["MemAvailable"]
@@ -45,19 +45,19 @@ public enum LinuxParsers {
         let lines = text.split(separator: "\n")
         guard lines.count >= 2 else { return nil }
         let cols = lines[1].split(whereSeparator: { $0 == " " || $0 == "\t" })
-        guard cols.count >= 4, let blocks = UInt64(cols[1]), let used = UInt64(cols[2]), blocks > 0 else { return nil }
+        guard cols.count >= 4, let blocks = UInt64(cols[1]), let used = UInt64(cols[2]), blocks > 0, blocks <= UInt64.max/1024, used <= blocks else { return nil }
         return (blocks * 1_024, used * 1_024)
     }
 
     public static func loadAverage(_ text: String) -> LoadAverage? {
         let parts = text.split(separator: " ")
         guard parts.count >= 3, let a = Double(parts[0]), let b = Double(parts[1]), let c = Double(parts[2]),
-              a >= 0, b >= 0, c >= 0 else { return nil }
+              a.isFinite, b.isFinite, c.isFinite, a >= 0, b >= 0, c >= 0 else { return nil }
         return LoadAverage(one: a, five: b, fifteen: c)
     }
 
     public static func uptime(_ text: String) -> TimeInterval? {
-        guard let first = text.split(separator: " ").first, let v = Double(first), v >= 0 else { return nil }
+        guard let first = text.split(separator: " ").first, let v = Double(first), v.isFinite, v < 1e12, v >= 0 else { return nil }
         return v
     }
 

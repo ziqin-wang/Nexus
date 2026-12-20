@@ -98,6 +98,7 @@ public final class AppContainer {
     public let directory: DataDirectory
     public let settingsStore: SettingsStore
     public let gate: LiveAccessGate
+    public let usage: LocalUsageStore
     public let local: LocalMonitorStore
     public private(set) var workspace: Workspace
     public private(set) var activity: ActivityLevel = .foreground
@@ -119,6 +120,7 @@ public final class AppContainer {
                 secrets: SecretStore, localProvider: LocalMetricsProvider = SystemMetricsSampler(), clock: NexusClock = SystemClock(),
                 inMemoryHistory: Bool = false) {
         try? directory.prepare([.simulation])
+        usage = LocalUsageStore(directory: directory.root.appendingPathComponent("Usage"))
         self.directory = directory
         self.dispatcher = dispatcher
         self.launcher = launcher
@@ -150,7 +152,8 @@ public final class AppContainer {
         guard !started else { return }
         started = true
         await workspace.load(now: clock.now)
-        local.start()
+        if settings.isEnabled(.localMonitor) { local.start() }
+        if settings.isEnabled(.aiUsage) { usage.refresh() }
         workspace.start(modules: settings)
         startMaintenance()
     }
@@ -163,6 +166,7 @@ public final class AppContainer {
 
     func runMaintenance() async {
         let now = clock.now
+        if settings.isEnabled(.aiUsage), now.timeIntervalSince(usage.lastCatchUp) >= (activity == .background ? 900 : 300) { usage.refresh() }
         let retention = settings.retention
         await localHistory.flush(now: now)
         await workspace.history.flush(now: now)
@@ -181,6 +185,7 @@ public final class AppContainer {
     public func setActivity(_ level: ActivityLevel) {
         guard level != activity else { return }
         activity = level
+        usage.background = level == .background
         local.setActivity(level)
         workspace.setActivity(level)
     }
@@ -188,6 +193,10 @@ public final class AppContainer {
     /// Applies module on/off changes to running collectors.
     public func applyModuleSettings() {
         let s = settings
+        if s.isEnabled(.localMonitor) {
+            if !local.isSampling { local.start() }
+        } else { local.stop() }
+        if s.isEnabled(.aiUsage) { usage.refresh() } else { usage.stop() }
         if s.isEnabled(.servers) { workspace.servers.start() } else { workspace.servers.stop() }
         if s.isEnabled(.network) { workspace.network.start() } else { workspace.network.stop() }
     }
@@ -223,7 +232,7 @@ public final class AppContainer {
         workspace.stop()
         await writer.flush()
         let ws = directory.workspace(.simulation)
-        for name in ["servers.json", "topology.json", "probes.json", "ssh-hosts.json", "subscriptions.json", "ai-usage.json", "ai-quotas.json", "research.json", "seed-version.json"] {
+        for name in ["servers.json", "topology.json", "probes.json", "ssh-hosts.json", "research.json"] {
             try? FileManager.default.removeItem(at: ws.appendingPathComponent(name))
         }
         await workspace.history.eraseAll()
@@ -255,15 +264,25 @@ public final class AppContainer {
         let bundle = try ConfigBundle.decoder().decode(ConfigBundle.self, from: data).sanitizedForImport()
         guard bundle.format == "nexus.config.v1" else { throw ValidationError.invalidPath }
         let w = workspace
-        let servers = bundle.servers.filter { (try? $0.validated()) != nil }
-        let hosts = bundle.sshHosts.filter { (try? $0.validated()) != nil }
-        let probes = bundle.probes.filter { (try? $0.validated()) != nil }
+        func unique<T:Identifiable>(_ items:[T]) -> Bool { Set(items.map(\.id)).count == items.count }
+        guard bundle.includesConnectionDetails, unique(bundle.servers), unique(bundle.sshHosts),
+              unique(bundle.probes), unique(bundle.topology.nodes), unique(bundle.topology.edges),
+              unique(bundle.subscriptions),unique(bundle.research),unique(bundle.aiRecords),unique(bundle.aiQuotas),
+              bundle.topology.nodes.count <= 500,bundle.topology.edges.count <= 2000,
+              bundle.topology.edges.allSatisfy({ bundle.topology.node($0.from) != nil && bundle.topology.node($0.to) != nil && $0.from != $0.to })
+              else { throw ValidationError.invalidPath }
+        let servers = try bundle.servers.map { try $0.validated() }
+        let hosts = try bundle.sshHosts.map { try $0.validated() }
+        let probes = try bundle.probes.map { try $0.validated() }
+        let subs = try bundle.subscriptions.map { try $0.validated() }
+        let research = try bundle.research.map { try $0.validated() }
+        let records = try bundle.aiRecords.map { try $0.validated() }
         w.servers.replaceAll(servers)
         w.ssh.replaceAll(hosts)
         w.network.replaceAll(topology: bundle.topology, probes: probes)
-        w.subscriptions.replaceAll(bundle.subscriptions.compactMap { try? $0.validated() })
-        w.research.replaceAll(bundle.research.compactMap { try? $0.validated() })
-        w.ai.replaceAll(records: bundle.aiRecords.compactMap { try? $0.validated() }, quotas: bundle.aiQuotas)
+        w.subscriptions.replaceAll(subs)
+        w.research.replaceAll(research)
+        w.ai.replaceAll(records: records, quotas: bundle.aiQuotas)
         if started { w.start(modules: settings) }
     }
 
@@ -271,6 +290,7 @@ public final class AppContainer {
 
     public func shutdown() async {
         maintenance.stop()
+        usage.stop()
         local.stop()
         workspace.stop()
         await localHistory.flush(now: clock.now, includeOpen: true)

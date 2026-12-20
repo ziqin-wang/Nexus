@@ -20,6 +20,7 @@ public enum ExpectationEvaluator {
 
         // Default HTTP success criterion when the user did not specify status codes.
         if probe.kind == .http, !probe.expectations.contains(where: { if case .statusCodeIn = $0 { return true }; return false }) {
+            if observation.statusCode == nil { failed.append(LocalizedText("No HTTP status")) }
             if let code = observation.statusCode, !(200..<400).contains(code) { failed.append(LocalizedText("HTTP %@", raw: "\(code)")) }
         }
 
@@ -36,7 +37,7 @@ public enum ExpectationEvaluator {
                 let actual = json.flatMap { JSONPath.value(in: $0, path: path) }
                 if !compare(actual, comparison, expected) {
                     if let shown = JSONPath.stringify(actual).map({ String($0.prefix(60)) }) {
-                        failed.append(LocalizedText("%@ = %@", raw: path, shown))
+                        failed.append(LocalizedText("%@ = %@", raw: path, simulated ? shown : "•••"))
                     } else {
                         failed.append(LocalizedText("%@ is missing", raw: path))
                     }
@@ -50,7 +51,7 @@ public enum ExpectationEvaluator {
                 } else {
                     observed = bodyText?.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                result.observedValue = observed.map { String($0.prefix(maxObservedLength)) }
+                result.observedValue = simulated ? observed.map { String($0.prefix(maxObservedLength)) } : nil
                 result.baselineChecked = true
                 if let baseline = probe.baseline {
                     if let observed {
