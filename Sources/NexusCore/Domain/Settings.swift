@@ -100,7 +100,7 @@ public struct DashboardCardConfig: Codable, Sendable, Hashable, Identifiable {
 }
 
 public enum MenuBarItem: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
-    case cpu, memory, battery, gpu, servers, networkIssues, tasks, renewals
+    case cpu, memory, battery, gpu, servers, networkIssues, tasks, renewals, aiCost, aiTokens
 
     public var id: String { rawValue }
 
@@ -114,6 +114,8 @@ public enum MenuBarItem: String, Codable, Sendable, CaseIterable, Identifiable, 
         case .networkIssues: L("Network issues")
         case .tasks: L("Running tasks")
         case .renewals: L("Upcoming renewals")
+        case .aiCost: L("AI cost today")
+        case .aiTokens: L("AI new tokens today")
         }
     }
 }
@@ -207,7 +209,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     ]
 
     public init() {
-        schemaVersion = 1
+        schemaVersion = 2
         mode = .simulation
         liveModeConfirmedAt = nil
         appearance = .system
@@ -215,7 +217,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         refresh = RefreshSettings()
         retention = RetentionSettings()
         notifications = NotificationPreferences()
-        menuBarItems = [.cpu, .memory]
+        menuBarItems = [.cpu, .memory, .aiCost]
         showMenuBarExtra = true
         dashboardCards = Self.defaultDashboard
         privacy = PrivacySettings()
@@ -256,6 +258,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         networkScenario = (try? c.decodeIfPresent(NetworkScenario.self, forKey: .networkScenario)) ?? d.networkScenario
         language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? d.language
         aiHelpDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .aiHelpDismissed)) ?? d.aiHelpDismissed
+        // Schema 2 (1.3): today's AI cost joins the menu bar once; removing it later sticks.
+        if schemaVersion < 2 {
+            if !menuBarItems.contains(.aiCost) && !menuBarItems.contains(.aiTokens) { menuBarItems.append(.aiCost) }
+            schemaVersion = 2
+        }
         // Live mode is never restored without a recorded confirmation.
         if mode == .live && liveModeConfirmedAt == nil { mode = .simulation }
     }

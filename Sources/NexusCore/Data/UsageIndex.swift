@@ -98,13 +98,6 @@ public struct UsageSnapshot: Sendable {
   public var scanned: Date?
   public var version = ""
   public var bytesRead = 0
-  public var daily: [DailyUsage] {
-    let start = Calendar.current.date(
-      byAdding: .day, value: -13, to: Calendar.current.startOfDay(for: .now))!
-    return buckets.filter { $0.day >= start && $0.counted > 0 }.map {
-      DailyUsage(day: $0.day, tool: $0.model, tokens: $0.tokens, requests: $0.requests, minutes: 0)
-    }
-  }
 }
 
 public actor UsageIndex {

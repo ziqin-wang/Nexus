@@ -562,12 +562,73 @@ struct AIUsageCard: View {
     @Environment(AppContainer.self) private var container
 
     var body: some View {
+        let usage = container.usage
+        if usage.enabled || !usage.snapshot.buckets.isEmpty {
+            automatic(usage)
+        } else {
+            manual
+        }
+    }
+
+    /// Local statistics: today's API-equivalent cost, 14 days by tool, live state.
+    private func automatic(_ usage: LocalUsageStore) -> some View {
+        let today = UsageDashboard(usage.snapshot, range: .today)
+        let month = UsageDashboard(usage.snapshot, range: .days30)
+        let from = month.slots.suffix(14).first ?? month.first
+        let points = month.points(.cost).filter { $0.start >= from }
+        let latest = usage.snapshot.coverage.values.compactMap(\.last).max()
+        return Card(fillHeight: true) {
+            VStack(alignment: .leading, spacing: NX.Space.m) {
+                DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(NXFormat.usd(today.totals.cost)).font(NX.Font.metricL)
+                    Text(L("API-equivalent cost today")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+                    Spacer(minLength: 4)
+                    if usage.watching, let latest {
+                        TimelineView(.periodic(from: .now, by: 5)) { context in
+                            HStack(spacing: 4) {
+                                Circle().fill(NX.good).frame(width: 6, height: 6)
+                                Text(NXFormat.relative(latest, now: context.date))
+                            }
+                            .font(NX.Font.caption).foregroundStyle(NX.good)
+                        }
+                    }
+                }
+                Text(L("New tokens %@ · %@ requests", today.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "—", NXFormat.integer(today.totals.requests))
+                     + (NXFormat.change(today.costChange).map { " · " + L("vs yesterday %@", $0) } ?? ""))
+                    .font(NX.Font.caption).foregroundStyle(NX.textSecondary).monospacedDigit()
+                Chart(points) { p in
+                    BarMark(x: .value("Day", p.start, unit: .day), y: .value("Cost", p.value))
+                        .foregroundStyle(by: .value("Tool", p.source.rawValue))
+                        .cornerRadius(2)
+                }
+                .chartForegroundStyleScale(domain: LocalSource.allCases.map(\.rawValue), range: LocalSource.allCases.map(\.color))
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .chartLegend(.hidden)
+                .frame(height: 64)
+                .accessibilityLabel(L("Cost per day, last 14 days"))
+                HStack(spacing: 12) {
+                    ForEach(LocalSource.allCases, id: \.self) { s in
+                        HStack(spacing: 5) {
+                            SourceSwatch(source: s)
+                            Text(s.rawValue)
+                            Text(NXFormat.usd(today.bySource[s]?.cost ?? 0)).fontWeight(.semibold)
+                        }
+                    }
+                }
+                .font(NX.Font.caption).monospacedDigit()
+                Text(L("API list prices, not a bill or remaining quota.")).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+            }
+        }
+    }
+
+    /// Without local collection: manually entered records, as before.
+    private var manual: some View {
         let store = container.workspace.ai
-        let now = Date()
-        let local = container.usage.snapshot
-        let daily = container.usage.enabled ? local.daily : AIUsageMath.daily(store.records, days: 14, now: now)
+        let daily = AIUsageMath.daily(store.records, days: 14, now: Date())
         let tools = Array(Set(daily.map(\.tool))).sorted()
-        Card(fillHeight: true) {
+        return Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {

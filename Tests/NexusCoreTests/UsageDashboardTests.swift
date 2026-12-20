@@ -109,6 +109,17 @@ import Testing
     #expect(d.totals.newTokens == 17 && d.totals.cached == 20 && d.byOrigin[.cli] == 1)
   }
 
+  /// Existing settings gain today's AI cost in the menu bar once; removing it afterwards sticks.
+  @Test func menuBarGainsAICostOnce() throws {
+    let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schemaVersion":1,"menuBarItems":["cpu"]}"#.utf8))
+    #expect(old.menuBarItems == [.cpu, .aiCost] && old.schemaVersion == 2)
+    let kept = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schemaVersion":1,"menuBarItems":["aiTokens"]}"#.utf8))
+    #expect(kept.menuBarItems == [.aiTokens])
+    let removed = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schemaVersion":2,"menuBarItems":["cpu"]}"#.utf8))
+    #expect(removed.menuBarItems == [.cpu])
+    #expect(AppSettings().menuBarItems == [.cpu, .memory, .aiCost] && AppSettings().schemaVersion == 2)
+  }
+
   @Test func formatting() {
     #expect(NXFormat.usd(Decimal(string: "1234.5")) == "$1,234.50")
     #expect(NXFormat.usd(Decimal(string: "0.004")) == "<$0.01" && NXFormat.usd(0) == "$0.00")

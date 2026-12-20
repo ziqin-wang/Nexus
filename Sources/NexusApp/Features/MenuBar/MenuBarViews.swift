@@ -22,10 +22,18 @@ struct MenuBarLabel: View {
                 case .networkIssues: Text(L("NET %@", w.network.summary.issueCount))
                 case .tasks: Text(L("RUN %@", w.research.running.count))
                 case .renewals: Text(L("DUE %@", w.subscriptions.upcoming(days: 7).count))
+                case .aiCost: if let d = aiToday { Text(NXFormat.usd(d.totals.cost)) }
+                case .aiTokens: if let d = aiToday { Text(d.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "–") }
                 }
             }
         }
         .monospacedDigit()
+    }
+
+    /// Today's AI usage, only while the module is on and local collection is allowed.
+    private var aiToday: UsageDashboard? {
+        guard container.settings.isEnabled(.aiUsage), container.usage.enabled else { return nil }
+        return UsageDashboard(container.usage.snapshot, range: .today)
     }
 
     private var hasIssue: Bool {
@@ -62,6 +70,10 @@ struct MenuBarPanel: View {
             row(symbol: "point.3.filled.connected.trianglepath.dotted", title: L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)",
                 detail: w.network.isPaused ? L("paused") : (net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing")),
                 tone: w.network.isPaused ? .paused : (net.issueCount > 0 ? .warning : .good), module: .network)
+            if container.settings.isEnabled(.aiUsage) && container.usage.enabled {
+                Divider()
+                AIUsageMenuSection { open(.aiUsage) }
+            }
             if !w.research.running.isEmpty {
                 Divider()
                 Text(L("RUNNING EXPERIMENTS")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
@@ -177,5 +189,68 @@ struct MenuBarPanel: View {
         if let module { router.open(module) }
         openWindow(id: AppScene.main)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Today's AI usage in the menu bar panel: cost first, per tool, the latest calls and quick actions.
+struct AIUsageMenuSection: View {
+    @Environment(AppContainer.self) private var container
+    var open: () -> Void
+
+    var body: some View {
+        let usage = container.usage
+        let d = UsageDashboard(usage.snapshot, range: .today)
+        let total = d.totals.cost.doubleValue
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("AI USAGE TODAY")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                Spacer()
+                if usage.watching {
+                    HStack(spacing: 4) {
+                        Circle().fill(NX.good).frame(width: 6, height: 6)
+                        Text(L("Live event"))
+                    }
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(NX.good)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(NXFormat.usd(d.totals.cost)).font(NX.Font.metricM)
+                Text(L("New %@ · %@ requests", d.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "—", NXFormat.integer(d.totals.requests)))
+                    .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                Spacer()
+                if let change = NXFormat.change(d.costChange) {
+                    Text(L("vs yesterday %@", change)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                }
+            }
+            ForEach(LocalSource.allCases, id: \.self) { s in
+                let cost = d.bySource[s]?.cost ?? 0
+                HStack(spacing: 8) {
+                    Text(s.rawValue).font(NX.Font.callout).frame(width: 92, alignment: .leading)
+                    MeterBar(fraction: total > 0 ? cost.doubleValue / total : 0, color: s.color, height: 5)
+                    Text(NXFormat.usd(cost)).font(NX.Font.callout).fontWeight(.semibold).frame(width: 64, alignment: .trailing)
+                }
+                .monospacedDigit()
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(spacing: 5) {
+                    ForEach(usage.snapshot.recent.prefix(3)) { r in
+                        HStack(spacing: 6) {
+                            Text(NXFormat.relative(r.time, now: context.date)).foregroundStyle(NX.textTertiary).frame(width: 62, alignment: .leading)
+                            SourceSwatch(source: r.source)
+                            Text(r.model + " · " + r.origin.shortTitle).font(NX.Font.monoSmall).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(r.uncertain ? L("Not counted") : NXFormat.usd(r.cost)).fontWeight(.semibold)
+                        }
+                        .font(NX.Font.caption).monospacedDigit()
+                    }
+                }
+            }
+            HStack {
+                Button(L("Open AI usage"), action: open).controlSize(.small)
+                Button(L("Catch up now")) { usage.refresh() }.controlSize(.small).disabled(usage.busy)
+                Spacer()
+                Text(L("Estimate, not a bill")).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+            }
+        }
     }
 }

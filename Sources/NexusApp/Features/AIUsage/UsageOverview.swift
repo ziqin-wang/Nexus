@@ -46,8 +46,13 @@ struct UsageOverview: View {
       }
       .pickerStyle(.segmented).fixedSize()
       Spacer(minLength: 8)
-      Text(L("%@ · API list prices, not a bill", period(d)))
-        .font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(1)
+      // Full caption, then dates only, then nothing as the window narrows.
+      ViewThatFits(in: .horizontal) {
+        Text(L("%@ · API list prices, not a bill", period(d)))
+        Text(period(d))
+        Color.clear.frame(width: 0, height: 0)
+      }
+      .font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(1)
     }
     .labelsHidden()
   }
@@ -291,35 +296,38 @@ struct UsageOverview: View {
           Text(L("No local events in this period")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
             .padding([.horizontal, .bottom], NX.Space.l)
         } else {
+          // Scrolls sideways in narrow windows; fills the card otherwise.
+          ScrollView(.horizontal) {
           Table(rows, sortOrder: $sort) {
             TableColumn(L("Model"), value: \.model) { r in
               Text(r.model).font(NX.Font.mono).lineLimit(1).help(r.model)
             }
-            .width(min: 140, ideal: 180)
+            .width(min: 116, ideal: 150)
             TableColumn(L("Source"), value: \.source.rawValue) { r in
               HStack(spacing: 6) { SourceSwatch(source: r.source); Text(r.source.rawValue) }
             }
-            .width(min: 90, ideal: 100)
-            TableColumn(L("Requests"), value: \.requests) { r in number(r.totals.requests) }.width(min: 56, ideal: 64)
-            TableColumn(L("New input"), value: \.freshSort) { r in tokens(r.totals.fresh) }.width(min: 60, ideal: 72)
-            TableColumn(L("Cache write"), value: \.writesSort) { r in tokens(r.totals.writes) }.width(min: 60, ideal: 72)
-            TableColumn(L("Output"), value: \.outputSort) { r in tokens(r.totals.output) }.width(min: 60, ideal: 72)
-            TableColumn(L("Cache read"), value: \.cachedSort) { r in tokens(r.totals.cached, muted: true) }.width(min: 64, ideal: 76)
+            .width(min: 80, ideal: 92)
+            TableColumn(L("Requests"), value: \.requests) { r in number(r.totals.requests) }.width(min: 44, ideal: 52)
+            TableColumn(L("New input"), value: \.freshSort) { r in tokens(r.totals.fresh) }.width(min: 50, ideal: 56)
+            TableColumn(L("Cache write"), value: \.writesSort) { r in tokens(r.totals.writes) }.width(min: 50, ideal: 56)
+            TableColumn(L("Output"), value: \.outputSort) { r in tokens(r.totals.output) }.width(min: 50, ideal: 56)
+            TableColumn(L("Cache read"), value: \.cachedSort) { r in tokens(r.totals.cached, muted: true) }.width(min: 52, ideal: 60)
             TableColumn(L("Cost"), value: \.costSort) { r in
               Text((r.totals.fullyPriced ? "" : L("Partial ")) + NXFormat.usd(r.totals.cost))
                 .fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .trailing)
                 .help(L("Priced %@/%@", r.totals.priced, r.totals.requests))
             }
-            .width(min: 70, ideal: 84)
+            .width(min: 62, ideal: 70)
             TableColumn(L("Mix")) { r in
               TokenMixBar(parts: [(.fresh, r.totals.fresh), (.writes, r.totals.writes), (.output, r.totals.output), (.cached, r.totals.cached)])
                 .help(L("Cache reads %@", NXFormat.percent(r.totals.cacheShare)))
             }
-            .width(min: 80, ideal: 110)
+            .width(min: 48, ideal: 64)
           }
           .monospacedDigit()
-          .frame(height: CGFloat(rows.count) * 26 + 34)
+          .frame(width: max(800, width), height: CGFloat(rows.count) * 26 + 34)
           .scrollDisabled(true)
+          }
         }
       }
     }
@@ -360,11 +368,11 @@ struct UsageFeed: View {
             ForEach(rows) { row in
               Divider()
               FeedRow(row: row, now: context.date)
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                .transition(.opacity)
             }
           }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: rows.first?.id)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: rows.first?.id)
       }
     }
   }
@@ -375,23 +383,24 @@ private struct FeedRow: View {
   let now: Date
 
   var body: some View {
-    HStack(spacing: 14) {
+    HStack(spacing: 12) {
       Text(NXFormat.relative(row.time, now: now)).foregroundStyle(NX.textSecondary)
-        .frame(width: 78, alignment: .leading).help(NXFormat.dateTime(row.time))
+        .frame(width: 70, alignment: .leading).help(NXFormat.dateTime(row.time))
       HStack(spacing: 6) {
         SourceSwatch(source: row.source)
         Text(row.source.rawValue)
         Text("· " + row.origin.shortTitle).foregroundStyle(NX.textSecondary)
       }
-      .frame(width: 180, alignment: .leading)
-      Text(row.model).font(NX.Font.monoSmall).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        .help(row.model)
+      .frame(width: 170, alignment: .leading)
+      Text(row.model).font(NX.Font.monoSmall).lineLimit(1).frame(minWidth: 96, maxWidth: 240, alignment: .leading)
+        .help(row.model).layoutPriority(1)
       Text(
         L(
           "New %@ · cache read %@", row.newTokens.map { NXFormat.compact(Double($0)) } ?? "—",
           row.cached.map { NXFormat.compact(Double($0)) } ?? "—")
       )
-      .foregroundStyle(NX.textSecondary).frame(width: 170, alignment: .leading)
+      .foregroundStyle(NX.textSecondary).frame(maxWidth: 200, alignment: .leading)
+      Spacer(minLength: 0)
       Text(row.uncertain ? L("Not counted") : NXFormat.usd(row.cost))
         .fontWeight(.semibold).frame(width: 70, alignment: .trailing)
       CaptureChip(detail: row).frame(width: 64)
