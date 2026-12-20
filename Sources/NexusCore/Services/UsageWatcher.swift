@@ -89,10 +89,31 @@ actor RecentUsageFiles {
       inode = meta.st_ino
     }
   }
+  /// How often the roots are walked for recently modified files (directory events cover the rest).
+  static let discoveryInterval: TimeInterval = 15
+  /// Upper bound on files stat-ed every poll.
+  static let limit = 24
   let roots: [URL]
   var stamps = [URL: Stamp]()
   var nextDiscovery = Date.distantPast
   init(roots: [URL]) { self.roots = roots }
+
+  /// Starts polling files a directory event reported, so later appends are seen within one poll even
+  /// when the writer keeps the file open and further events are coalesced (Codex rollouts).
+  func track(_ files: Set<URL>) {
+    for file in files where stamps[file] == nil {
+      if let stamp = Stamp(file) { stamps[file] = stamp }
+    }
+    trim()
+  }
+
+  func isTracked(_ file: URL) -> Bool { stamps.keys.contains { $0.path == file.path } }
+
+  private func trim() {
+    guard stamps.count > Self.limit else { return }
+    let keep = Set(stamps.sorted { $0.value.seconds > $1.value.seconds }.prefix(Self.limit).map(\.key))
+    stamps = stamps.filter { keep.contains($0.key) }
+  }
   func changes() -> Set<URL> {
     var changed = Set<URL>()
     if Date.now >= nextDiscovery {
@@ -122,9 +143,8 @@ actor RecentUsageFiles {
           }
         }
       }
-      let keep = Set(stamps.sorted { $0.value.seconds > $1.value.seconds }.prefix(24).map(\.key))
-      stamps = stamps.filter { keep.contains($0.key) }
-      nextDiscovery = .now.addingTimeInterval(60)
+      trim()
+      nextDiscovery = .now.addingTimeInterval(Self.discoveryInterval)
     }
     for (file, old) in stamps {
       let new = Stamp(file)

@@ -401,7 +401,7 @@ extension UsageTests {
     #expect(snapshot.coverage[.codex]?.live == 1)
     do {  // scoped so the statement releases its read lock before the next scan
       let version = try db.prepare("PRAGMA user_version")
-      #expect(try version.step() && version.int(0) == 1)
+      #expect(try version.step() && version.int(0) == 2)  // v1 then v2 in one pass
     }
     // A second pass is a no-op.
     let again = try await UsageIndex(directory: dir, roots: [.codex: root]).scan()

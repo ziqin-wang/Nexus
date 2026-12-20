@@ -206,17 +206,33 @@ struct CodexLineage: Sendable {
 }
 
 enum CodexUsageProvider {
+  /// The launching client. Codex CLI 0.179 records terminal sessions as source "vscode" with
+  /// originator "codex-tui", so a known originator decides; a subagent (source object) wins over both,
+  /// and without an originator the source decides. An unknown originator stays unknown.
+  static func origin(source: Any?, originator: Any?) -> UsageOrigin {
+    if source is Fields { return .agent }
+    if let originator = originator as? String {
+      let lower = originator.lowercased()
+      if originator == "codex-tui" || originator == "codex_cli_rs" { return .cli }
+      if originator == "Codex Desktop" || lower.contains("vscode") { return .desktop }
+      if lower.contains("exec") { return .automation }
+      return .unknown
+    }
+    switch source as? String {
+    case "cli": return .cli
+    case "vscode", "desktop": return .desktop
+    case "exec", "mcp": return .automation
+    default: return .unknown
+    }
+  }
+
   static func parse(_ root: Fields, cursor: inout Cursor) throws -> (String, UsageEvent, CodexLineage?)? {
     guard let p = root["payload"] as? Fields else { return nil }
     switch root["type"] as? String {
     case "session_meta":
-      switch p["source"] as? String {
-      case "cli": cursor.origin = .cli
-      case "vscode", "desktop": cursor.origin = .desktop
-      case "exec", "mcp": cursor.origin = .automation
-      default: cursor.origin = p["source"] is Fields ? .agent : .unknown
-      }
-      cursor.rawOrigin = cursor.origin == .unknown ? launchLabel(p["source"]) : nil
+      cursor.origin = origin(source: p["source"], originator: p["originator"])
+      cursor.rawOrigin =
+        cursor.origin == .unknown ? launchLabel(p["originator"] ?? p["source"]) : nil
       if let id = p["id"] as? String {
         let newID = digest(Data(id.utf8))
         if !cursor.session.isEmpty && cursor.session != newID {

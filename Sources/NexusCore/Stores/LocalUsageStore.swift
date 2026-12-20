@@ -13,6 +13,8 @@ import Observation
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var watcher: UsageWatcher?
   @ObservationIgnored private var fallback: Task<Void, Never>?
+  /// Files polled between directory events; files the directory stream reports join it at once.
+  @ObservationIgnored private(set) var recentFiles: RecentUsageFiles?
   @ObservationIgnored var background = false
   @ObservationIgnored private var debounce: Task<Void, Never>?
   @ObservationIgnored private var pending = Set<URL>()
@@ -36,6 +38,7 @@ import Observation
     generation += 1
     fallback?.cancel()
     fallback = nil
+    recentFiles = nil
     watcher = nil
     watching = false
     debounce?.cancel()
@@ -47,8 +50,9 @@ import Observation
   private func listen() {
     guard watcher == nil else { return }
     let token = generation
+    let recent = recentFiles ?? RecentUsageFiles(roots: Array(index.roots.values))
+    recentFiles = recent
     if fallback == nil {
-      let recent = RecentUsageFiles(roots: Array(index.roots.values))
       fallback = Task { [weak self] in
         while !Task.isCancelled {
           let urls = await recent.changes()
@@ -65,6 +69,7 @@ import Observation
     watcher = UsageWatcher(roots: Array(index.roots.values)) { [weak self] files in
       Task { @MainActor in
         guard let self, self.enabled, self.generation == token else { return }
+        if let files { Task { await recent.track(files) } }
         if let files, !self.needsFull {
           self.pending.formUnion(files)
           if self.pending.count > 256 {

@@ -164,8 +164,14 @@ public actor UsageIndex {
       PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS cursors(id TEXT PRIMARY KEY, data BLOB);
       CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, data BLOB, size INTEGER);
+      CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
       """)
     try Self.migrate(db)
+    // Set by schema 2: Codex launch origins are being re-derived; cleared after a full pass.
+    let relabel: Bool = try {
+      let statement = try db.prepare("SELECT 1 FROM meta WHERE key='relabel_codex'")
+      return try statement.step()
+    }()
     var snapshot = prior ?? UsageSnapshot()
     snapshot.bytesRead = 0
     var appended = [(String, UsageEvent)]()
@@ -181,6 +187,9 @@ public actor UsageIndex {
     )
     let addState = try db.prepare("INSERT OR IGNORE INTO codex_states VALUES(?,?)")
     let addInherited = try db.prepare("INSERT OR REPLACE INTO codex_inherited VALUES(?,?,?,?)")
+    let stored = try db.prepare("SELECT data FROM events WHERE id=?")
+    let relabelRow = try db.prepare("UPDATE events SET data=? WHERE id=?")
+    var enumerated = Set<LocalSource>()
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
     try db.transaction {
@@ -216,6 +225,7 @@ public actor UsageIndex {
             continue
           }
           candidates = iter.compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" }
+          enumerated.insert(source)
         }
         for file in candidates {
           try Task.checkCancellation()
@@ -306,6 +316,19 @@ public actor UsageIndex {
                     try addState.bind([.text(lineage.state), .text(eventID)]).run()
                   }
                 }
+                // Schema 2: a stored row keeps its counts and flags and takes the current origin.
+                if relabel && source == .codex {
+                  stored.bind([.text(eventID)])
+                  if try stored.step(), let blob = stored.blob(0),
+                    var old = try? decoder.decode(UsageEvent.self, from: blob),
+                    old.origin != event.origin || old.rawOrigin != event.rawOrigin
+                  {
+                    old.origin = event.origin
+                    old.rawOrigin = event.rawOrigin
+                    try relabelRow.bind([.blob(try encoder.encode(old)), .text(eventID)]).run()
+                    recompute = true
+                  }
+                }
                 let certain: Int64 = event.uncertain ? 0 : 1
                 if !recompute {
                   existed.bind([.text(eventID)])
@@ -346,6 +369,10 @@ public actor UsageIndex {
       }
       if try Self.resolveLineage(db) { recompute = true }
       if rebuild && snapshot.unreadable > 0 { throw UsageFailure.source }
+      // Relabeling is done once a full pass has re-read every Codex log.
+      if relabel && changed == nil && (roots[.codex] == nil || enumerated.contains(.codex)) {
+        try db.execute("DELETE FROM meta WHERE key='relabel_codex'")
+      }
       try Task.checkCancellation()
     }
     let calendar = Calendar.current
@@ -429,12 +456,27 @@ public actor UsageIndex {
   /// Schema 1 (1.2.1): snapshots ranked by certainty, Codex cumulative states tracked across files.
   /// Codex cursors are reset once so states are learned for rows stored by 1.2.0. Reading a line again
   /// never replaces an equal snapshot, so stored rows and their live classification survive.
+  /// Schema 2 (1.3.1): Codex launch origins follow the originator; Codex logs are re-read once and
+  /// stored rows take the new origin only (see `relabel` in `performScan`).
   nonisolated static func migrate(_ db: SQLiteConnection) throws {
     let version: Int64 = try {
       let statement = try db.prepare("PRAGMA user_version")
       return try statement.step() ? statement.int(0) : 0
     }()
-    guard version < 1 else { return }
+    if version < 1 { try migrateToV1(db) }
+    if version < 2 {
+      try db.transaction {
+        try db.execute(
+          """
+          DELETE FROM cursors WHERE substr(id, 1, 6) = '\(LocalSource.codex.rawValue)/';
+          INSERT OR REPLACE INTO meta VALUES('relabel_codex', '1');
+          PRAGMA user_version=2;
+          """)
+      }
+    }
+  }
+
+  private nonisolated static func migrateToV1(_ db: SQLiteConnection) throws {
     try db.transaction {
       try db.execute(
         """
