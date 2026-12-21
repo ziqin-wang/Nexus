@@ -36,56 +36,6 @@ public enum SeedData {
         "alpha.nexus.test": "alpha", "beta.nexus.test": "beta", "gamma.nexus.test": "gamma", "198.51.100.30": "node-c", "2001:db8::42": "lab-ws",
     ]
 
-    public static let nodeA = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000A")!
-    public static let nodeB = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000B")!
-    public static let nodeC = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000C")!
-    public static let nodeD = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000D")!
-    public static let nodeE = UUID(uuidString: "5E1A0000-0000-4000-8000-00000000000E")!
-
-    public static func topology() -> TopologyDocument {
-        let nodes = [
-            TopologyNode(id: nodeA, name: "Node A", kind: .localDevice, tint: .blue, notes: L("Fictional origin device."), zone: "Local"),
-            TopologyNode(id: nodeB, name: "Node B", kind: .networkService, tint: .aqua, notes: L("Fictional gateway service."), zone: "Edge"),
-            TopologyNode(id: nodeC, name: "Node C", kind: .remoteHost, tint: .violet, notes: L("Fictional primary relay."), zone: "Transit"),
-            TopologyNode(id: nodeE, name: "Node E", kind: .remoteHost, tint: .orange, notes: L("Fictional backup relay."), zone: "Transit"),
-            TopologyNode(id: nodeD, name: "Node D", kind: .endpoint, tint: .green, notes: L("Fictional destination endpoint."), zone: "Destination"),
-        ]
-        let edges = [
-            TopologyEdge(from: nodeA, to: nodeB, label: "uplink"),
-            TopologyEdge(from: nodeB, to: nodeC, label: "primary"),
-            TopologyEdge(from: nodeC, to: nodeD),
-            TopologyEdge(from: nodeB, to: nodeE, label: "backup"),
-            TopologyEdge(from: nodeE, to: nodeD),
-        ]
-        return TopologyLayout.apply(to: TopologyDocument(name: "Simulated topology", nodes: nodes, edges: edges))
-    }
-
-    public static func probes() -> [ProbeConfig] {
-        [
-            ProbeConfig(name: "Node B reachability", kind: .icmp, role: .reachability, scope: .node(nodeB), target: ProbeTarget(host: "192.0.2.20"),
-                        ipFamily: .ipv4, interval: 15, timeout: 2, failureThreshold: 2, enabled: true),
-            ProbeConfig(name: "Node B admin port", kind: .tcp, role: .service, scope: .node(nodeB), target: ProbeTarget(host: "192.0.2.20", port: 8443),
-                        interval: 30, timeout: 3, expectations: [.latencyBelow(milliseconds: 250)], enabled: true),
-            ProbeConfig(name: "Node C SSH port", kind: .tcp, role: .reachability, scope: .node(nodeC), target: ProbeTarget(host: "node-c.nexus.test", port: 22),
-                        ipFamily: .ipv4, interval: 15, timeout: 3, expectations: [.latencyBelow(milliseconds: 150)], failureThreshold: 2, enabled: true),
-            ProbeConfig(name: "Node C health API", kind: .http, role: .service, scope: .node(nodeC), target: ProbeTarget(host: "node-c.nexus.test", url: "https://node-c.nexus.test/health"),
-                        interval: 30, timeout: 5, expectations: [.statusCodeIn([200]), .jsonField(path: "status", comparison: .equals, value: "ok")], enabled: true),
-            ProbeConfig(name: "Node E reachability (IPv6)", kind: .icmp, role: .reachability, scope: .node(nodeE), target: ProbeTarget(host: "2001:db8::e"),
-                        ipFamily: .ipv6, interval: 20, timeout: 2, failureThreshold: 2, enabled: true),
-            ProbeConfig(name: "Node D name resolution", kind: .dns, role: .reachability, scope: .node(nodeD), target: ProbeTarget(host: "node-d.nexus.test"),
-                        ipFamily: .ipv4, interval: 60, timeout: 3, expectations: [.resolves, .matchesBaseline(path: nil)], baseline: "192.0.2.40", enabled: true),
-            ProbeConfig(name: "Node D service", kind: .http, role: .service, scope: .node(nodeD), target: ProbeTarget(host: "node-d.nexus.test", url: "https://node-d.nexus.test/status"),
-                        interval: 30, timeout: 5, expectations: [.statusCodeIn([200, 204])], enabled: true),
-            ProbeConfig(name: "Primary path A→B→C→D", kind: .http, role: .endToEnd, scope: .path([nodeA, nodeB, nodeC, nodeD]),
-                        target: ProbeTarget(host: "node-d.nexus.test", url: "https://node-d.nexus.test/api/echo"), interval: 20, timeout: 5,
-                        expectations: [.statusCodeIn([200]), .latencyBelow(milliseconds: 400), .matchesBaseline(path: "path.egress")],
-                        failureThreshold: 2, baseline: "node-c", verifiesPath: true, enabled: true),
-            ProbeConfig(name: "Backup path A→B→E→D", kind: .http, role: .endToEnd, scope: .path([nodeA, nodeB, nodeE, nodeD]),
-                        target: ProbeTarget(host: "node-d.nexus.test", url: "https://node-d.nexus.test/api/ping"), interval: 30, timeout: 5,
-                        expectations: [.statusCodeIn([200])], failureThreshold: 2, enabled: true),
-        ]
-    }
-
     private static func date(_ now: Date, days: Int, calendar: Calendar = .current) -> Date {
         calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: now)) ?? now
     }

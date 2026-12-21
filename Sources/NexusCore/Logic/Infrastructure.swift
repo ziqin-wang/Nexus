@@ -1,6 +1,7 @@
 import Foundation
 
-/// Narrow input schema. Unknown JSON keys (including credentials and commands) never reach stores.
+/// Narrow input schema. Unknown JSON keys (including credentials and commands, and the `nodes` and
+/// `edges` of the retired topology) never reach stores.
 public struct Infrastructure: Decodable, Sendable {
   struct Machine: Decodable, Sendable {
     let name, host, user: String
@@ -9,16 +10,7 @@ public struct Infrastructure: Decodable, Sendable {
     let tags: [String]?
     let interval: Double?
   }
-  struct Node: Decodable, Sendable {
-    let name, kind: String
-    let host: String?
-    let port: Int?
-    let tags: [String]?
-  }
-  struct Link: Decodable, Sendable { let from, to: String }
   let servers: [Machine]
-  let nodes: [Node]
-  let edges: [Link]
   public static func read(_ url: URL) throws -> Infrastructure {
     guard url.isFileURL,
       (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 2_000_000
@@ -27,13 +19,10 @@ public struct Infrastructure: Decodable, Sendable {
   }
 
   public func plan(
-    servers existing: [ServerConfig], hosts: [SSHHost], topology: TopologyDocument,
-    probes: [ProbeConfig], skipConflicts: Bool
+    servers existing: [ServerConfig], hosts: [SSHHost], skipConflicts: Bool
   ) throws -> ImportPlan {
-    guard servers.count <= 200, nodes.count <= 500, edges.count <= 2000,
-      !servers.isEmpty || !nodes.isEmpty
-    else { throw ValidationError.invalidPath }
-    var result = ImportPlan(servers: existing, hosts: hosts, topology: topology, probes: probes)
+    guard servers.count <= 200, !servers.isEmpty else { throw ValidationError.invalidPath }
+    var result = ImportPlan(servers: existing, hosts: hosts)
     for m in servers {
       var server = ServerConfig(
         name: m.name, host: m.host, port: m.port, username: m.user, pollInterval: m.interval ?? 90,
@@ -62,53 +51,6 @@ public struct Infrastructure: Decodable, Sendable {
       result.servers.append(valid)
       result.hosts.append(h)
     }
-    var ids = [String: UUID]()
-    for n in nodes {
-      let name = try InputValidator.displayName(n.name, field: "Node", maxLength: 40)
-      guard name == n.name else { throw ValidationError.invalidPath }
-      if result.topology.nodes.contains(where: { $0.name == name }) {
-        guard skipConflicts else { throw ValidationError.invalidPath }
-        result.skipped += 1
-        continue
-      }
-      let kinds: [String: NodeKind] = [
-        "local": .localDevice, "host": .remoteHost, "service": .networkService, "proxy": .endpoint,
-        "custom": .custom(""),
-      ]
-      guard let kind = kinds[n.kind] else { throw ValidationError.invalidPath }
-      let tags = try (n.tags ?? []).map(InputValidator.tag)
-      let node = TopologyNode(
-        name: name, kind: kind, tint: kind == .endpoint ? .violet : .blue,
-        zone: tags.joined(separator: ", "))
-      ids[name] = node.id
-      result.topology.nodes.append(node)
-      if n.host != nil || n.port != nil {
-        let check = ProbeConfig(
-          name: "TCP · " + name, kind: .tcp, role: .service, scope: .node(node.id),
-          target: ProbeTarget(host: n.host ?? "", port: n.port), interval: 120)
-        result.probes.append(try check.validated())
-      }
-    }
-    for edge in edges {
-      guard edge.from != edge.to else { throw ValidationError.invalidPath }
-      guard let from = ids[edge.from], let to = ids[edge.to],
-        result.topology.connect(from, to) != nil
-      else {
-        guard skipConflicts, nodes.contains(where: { $0.name == edge.from }),
-          nodes.contains(where: { $0.name == edge.to })
-        else { throw ValidationError.invalidPath }
-        result.skipped += 1
-        continue
-      }
-    }
-    let layout = TopologyLayout.apply(to: result.topology)
-    let offset = (topology.nodes.map { $0.position.y }.max() ?? -160) + 160
-    for var node in layout.nodes.dropFirst(topology.nodes.count) {
-      node.position.y += offset
-      if let i = result.topology.nodes.firstIndex(where: { $0.id == node.id }) {
-        result.topology.nodes[i] = node
-      }
-    }
     return result
   }
 }
@@ -116,14 +58,11 @@ public struct Infrastructure: Decodable, Sendable {
 public struct ImportPlan: Sendable {
   public fileprivate(set) var servers: [ServerConfig]
   public fileprivate(set) var hosts: [SSHHost]
-  public fileprivate(set) var topology: TopologyDocument
-  public fileprivate(set) var probes: [ProbeConfig]
   public fileprivate(set) var skipped = 0
 
   public func persist(to files: JSONFileStore) throws {
     let docs = try [
       ("servers.json", files.encode(servers)), ("ssh-hosts.json", files.encode(hosts)),
-      ("topology.json", files.encode(topology)), ("probes.json", files.encode(probes)),
     ]
     var previous = [(String, Data?)]()
     do {

@@ -10,14 +10,12 @@
 
 ## 增量导入
 
-正式模式 → 设置 → 隐私与数据 → 导入服务器与网络拓扑。选择 JSON，或读取本地转换结果。预览映射和待启用检查。重复项按名称、SSH 别名或主机、端口、用户名跳过。关闭跳过选项可在冲突时拒绝整批。取消不写入。确认后分别写入四个文件，任一步写入错误尝试还原已写文件。进程突然中断不具备跨文件事务保证。
+正式模式 → 设置 → 隐私与数据 → 导入服务器。选择 JSON，或读取本地转换结果。预览映射。重复项按名称、SSH 别名或主机、端口、用户名跳过。关闭跳过选项可在冲突时拒绝整批。取消不写入。确认后分别写入服务器和 SSH 主机两个文件，任一步写入错误尝试还原已写文件。进程突然中断不具备跨文件事务保证。
 
-以下仅为虚构格式示例。kind 可用 local、host、service、proxy、custom。server 可选 alias、tags、gpu、interval，节点可选 tags 或同时指定 host 与 port 生成暂停的 TCP 检查。不要在字段中输入凭证。
+以下仅为虚构格式示例。server 可选 alias、tags、gpu、interval。旧文件中的 nodes 和 edges（已下线的网络拓扑）会被忽略。不要在字段中输入凭证。
 ```json
 {
-  "servers": [{"name":"Test","host":"compute.example","port":22,"user":"lab","interval":90}],
-  "nodes": [{"name":"Device","kind":"local"},{"name":"Endpoint","kind":"service","host":"service.example","port":443}],
-  "edges": [{"from":"Device","to":"Endpoint"}]
+  "servers": [{"name":"Test","host":"compute.example","port":22,"user":"lab","interval":90}]
 }
 ```
 完整工作区导入是另一项替换操作，仅接受包含连接详情的可信完整备份。默认导出仅供脱敏查看，不能恢复。服务价格模板留空，按实际支付金额填写。月度计划及趋势依据订阅起始日和周期推算，续费日历使用下次续费日。折算必须手动填写全部汇率。

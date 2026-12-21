@@ -118,7 +118,7 @@ struct DefaultOffTests {
         #expect(s.notifications.systemNotifications == false)
         #expect(s.privacy.exportIncludesConnectionDetails == false)
         #expect(ServerConfig(name: "x", host: "h", username: "u").monitoringEnabled == false)
-        #expect(ProbeConfig(name: "x", kind: .tcp, role: .reachability, scope: .standalone, target: ProbeTarget()).enabled == false)
+        #expect(s.network.qualityChecks == false && s.network.targets.isEmpty && s.network.notifyProblems == false)
     }
 
     @Test func liveModeNeverRestoredWithoutConfirmation() throws {
@@ -145,13 +145,12 @@ struct DefaultOffTests {
         #expect(runner.calls.value.isEmpty, "no process may be launched")
     }
 
-    @Test func liveProbeProviderRefusesInSimulation() async {
-        let gate = LiveAccessGate(mode: .simulation)
-        let provider = LiveProbeProvider(gate: gate, secrets: InMemorySecretStore())
-        let probe = ProbeConfig(name: "p", kind: .tcp, role: .reachability, scope: .standalone, target: ProbeTarget(host: "192.0.2.1", port: 443), enabled: true)
-        let obs = await provider.observe(probe)
-        #expect(obs.failure != nil)
-        #expect(gate.attemptCount(.networkProbes) == 1)
+    @Test func liveQualityProberRefusesUntilTurnedOn() async {
+        let prober = LiveQualityProber()
+        let plan = QualityPlan(router: NetworkAddress("192.0.2.1"), targets: [QualityTarget(host: "192.0.2.2")], epoch: 0, at: .now, snapshot: NetworkSnapshot(mode: .live))
+        let result = await prober.measure(plan)
+        #expect(result.router == .failed && result.targets == [.failed])
+        #expect(prober.gate.attemptCount(.networkProbes) == 1)
     }
 
     @Test func terminalLaunchIsSimulated() throws {
@@ -170,8 +169,8 @@ struct DefaultOffTests {
         let container = AppContainer(directory: DataDirectory(root: dir), secrets: InMemorySecretStore(), inMemoryHistory: true)
         await container.start()
         #expect(container.workspace.servers.provider.isSimulated)
-        #expect(container.workspace.network.provider.isSimulated)
-        for p in container.workspace.network.probes { await container.workspace.network.run(p.id, manual: true) }
+        #expect(container.workspace.network.isSimulated && container.workspace.network.quality.isSimulated)
+        await container.workspace.network.quality.runRound()
         for s in container.workspace.servers.servers { await container.workspace.servers.poll(s.id) }
         for c in LiveCapability.allCases { #expect(container.gate.attemptCount(c) == 0) }
         await container.shutdown()
@@ -186,6 +185,8 @@ struct DefaultOffTests {
         #expect(container.mode == .live)
         #expect(container.workspace.servers.servers.isEmpty, "Live workspace starts empty; no demo data leaks in")
         #expect(!container.workspace.servers.provider.isSimulated)
+        #expect(!container.workspace.network.quality.isSimulated && !container.workspace.network.quality.isOn,
+                "real quality checks stay off until the user confirms targets")
         await container.shutdown()
     }
 }
@@ -203,12 +204,8 @@ struct FictionalDataTests {
             #expect(Self.isReserved(h.host), "\(h.host)")
             if let key = h.identityFile { #expect(key.hasPrefix("/Users/example/")) }
         }
-        for p in SeedData.probes() {
-            #expect(Self.isReserved(p.target.host), "\(p.target.host)")
-            if let u = p.target.url, let host = URL(string: u)?.host { #expect(Self.isReserved(host)) }
-        }
+        for t in QualityTarget.suggested { #expect(t.isAddress, "suggested references need no name lookup") }
         #expect(Set(SeedData.servers(now: now).map(\.name)) == ["Server Alpha", "Server Beta", "Server Gamma"])
-        #expect(SeedData.topology().nodes.allSatisfy { $0.name.hasPrefix("Node ") })
     }
 }
 
@@ -218,23 +215,28 @@ struct ExportTests {
         ConfigBundle(exportedAt: Date(timeIntervalSince1970: 0), includesConnectionDetails: true,
                      servers: [ServerConfig(name: "S", host: "secret-host.example", username: "alice", auth: .identityFile(path: "/Users/alice/.ssh/id"), monitoringEnabled: true)],
                      sshHosts: [SSHHost(name: "H", host: "secret-host.example", username: "alice", identityFile: "/Users/alice/.ssh/id")],
-                     topology: TopologyDocument(name: "t"),
-                     probes: [ProbeConfig(name: "P", kind: .http, role: .service, scope: .standalone, target: ProbeTarget(host: "secret-host.example", url: "https://secret-host.example/x"), baseline: "egress-1", enabled: true)],
                      subscriptions: [], research: [ResearchTask(name: "T", project: "P", logSource: .localFile(path: "/Users/alice/run.log"))], aiRecords: [], aiQuotas: [])
     }
 
     @Test func redactedExportContainsNoConnectionDetails() throws {
         let data = try ConfigBundle.encoder().encode(bundle().redactingConnectionDetails())
         let text = String(decoding: data, as: UTF8.self)
-        for secret in ["secret-host", "alice", "/Users/", "egress-1"] { #expect(!text.contains(secret), "leaked \(secret)") }
+        for secret in ["secret-host", "alice", "/Users/"] { #expect(!text.contains(secret), "leaked \(secret)") }
         let decoded = try ConfigBundle.decoder().decode(ConfigBundle.self, from: data)
         #expect(decoded.servers[0].monitoringEnabled == false)
-        #expect(decoded.probes[0].enabled == false)
     }
 
     @Test func importArrivesSwitchedOff() {
         let b = bundle().sanitizedForImport()
         #expect(b.servers.allSatisfy { !$0.monitoringEnabled })
-        #expect(b.probes.allSatisfy { !$0.enabled })
+    }
+
+    @Test func bundlesFromBeforeTheRedesignStillImport() throws {
+        var json = try JSONSerialization.jsonObject(with: ConfigBundle.encoder().encode(bundle())) as! [String: Any]
+        json["topology"] = ["name": "t", "nodes": [], "edges": []]
+        json["probes"] = [["name": "old check"]]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try ConfigBundle.decoder().decode(ConfigBundle.self, from: data)
+        #expect(decoded.servers.count == 1)
     }
 }

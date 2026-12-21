@@ -1,7 +1,8 @@
 import Foundation
 
 /// Portable configuration bundle. Secrets are never included; connection details
-/// (hosts, usernames, key paths, URLs) are redacted unless the user opts in.
+/// (hosts, usernames, key paths, URLs) are redacted unless the user opts in. Older bundles may
+/// still carry `topology` and `probes` from the retired network checks; those keys are ignored.
 public struct ConfigBundle: Codable, Sendable, Equatable {
     public static let redacted = "<redacted>"
 
@@ -10,21 +11,17 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
     public var includesConnectionDetails: Bool
     public var servers: [ServerConfig]
     public var sshHosts: [SSHHost]
-    public var topology: TopologyDocument
-    public var probes: [ProbeConfig]
     public var subscriptions: [Subscription]
     public var research: [ResearchTask]
     public var aiRecords: [AIUsageRecord]
     public var aiQuotas: [AIQuota]
 
-    public init(exportedAt: Date, includesConnectionDetails: Bool, servers: [ServerConfig], sshHosts: [SSHHost], topology: TopologyDocument, probes: [ProbeConfig], subscriptions: [Subscription], research: [ResearchTask], aiRecords: [AIUsageRecord], aiQuotas: [AIQuota]) {
+    public init(exportedAt: Date, includesConnectionDetails: Bool, servers: [ServerConfig], sshHosts: [SSHHost], subscriptions: [Subscription], research: [ResearchTask], aiRecords: [AIUsageRecord], aiQuotas: [AIQuota]) {
         self.format = "nexus.config.v1"
         self.exportedAt = exportedAt
         self.includesConnectionDetails = includesConnectionDetails
         self.servers = servers
         self.sshHosts = sshHosts
-        self.topology = topology
-        self.probes = probes
         self.subscriptions = subscriptions
         self.research = research
         self.aiRecords = aiRecords
@@ -61,17 +58,6 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
             h.identityFile = h.identityFile == nil ? nil : Self.redacted
             return h
         }
-        b.topology = TopologyDocument(name:Self.redacted)
-        b.probes = probes.map { p in
-            var p = p
-            p.name = Self.redacted
-            p.scope = .standalone
-            p.expectations = []
-            p.target = ProbeTarget(host: Self.redacted, port: nil, url: p.target.url == nil ? nil : Self.redacted)
-            p.baseline = p.baseline == nil ? nil : Self.redacted
-            p.enabled = false
-            return p
-        }
         b.research = research.map { t in
             var t = t
             t.logSource = .none
@@ -105,7 +91,6 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
     public func sanitizedForImport() -> ConfigBundle {
         var b = self
         b.servers = servers.map { var s = $0; s.monitoringEnabled = false; return s }
-        b.probes = probes.map { var p = $0; p.enabled = false; return p }
         return b
     }
 }

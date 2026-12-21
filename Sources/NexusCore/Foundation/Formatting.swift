@@ -14,10 +14,30 @@ public enum NXFormat {
         return bytes(Double(value), style: style)
     }
 
+    /// Transfer speed with fixed units: B/s, KB/s, MB/s, GB/s (1 KB = 1000 B).
     public static func rate(_ bytesPerSecond: Double?) -> String {
         guard let v = bytesPerSecond, v.isFinite, v >= 0 else { return "—" }
-        if v < 1 { return "0 B/s" }
-        return bytes(v, style: .decimal) + "/s"
+        return decimalBytes(v) + "/s"
+    }
+
+    /// An amount of data transferred with fixed units: B, KB, MB, GB, TB (1 KB = 1000 B).
+    public static func dataAmount(_ bytes: Double?) -> String {
+        guard let v = bytes, v.isFinite, v >= 0 else { return "—" }
+        return decimalBytes(v)
+    }
+
+    public static func dataAmount(_ bytes: UInt64?) -> String { dataAmount(bytes.map { Double($0) }) }
+
+    private static func decimalBytes(_ v: Double) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = v, index = 0
+        while value >= 999.5, index < units.count - 1 {
+            value /= 1000
+            index += 1
+        }
+        // Whole bytes; one decimal below 10 of a larger unit, otherwise whole numbers.
+        let digits = index == 0 || value >= 9.95 ? 0 : 1
+        return value.formatted(.number.precision(.fractionLength(digits)).grouping(.never).locale(locale)) + " " + units[index]
     }
 
     /// `fraction` in 0…1.

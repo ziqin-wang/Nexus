@@ -6,8 +6,6 @@ import NexusCore
 final class Router {
     var module: AppModule = .dashboard
     var selectedServer: UUID?
-    var selectedProbe: UUID?
-    var selectedNode: UUID?
     var selectedHost: UUID?
     var selectedTask: UUID?
     var selectedSubscription: UUID?
@@ -16,9 +14,20 @@ final class Router {
     /// Incremented to ask the current page to create a new item (⌘N).
     var newItemRequest = 0
     var refreshRequest = 0
+    /// The network page's choices (selection, range, metric), kept while moving between modules.
+    let network = NetworkPageState()
 
     func open(_ module: AppModule) {
         self.module = module
+    }
+
+    /// Opens the network page with an episode of the last 24 hours selected.
+    func openNetwork(episode id: String? = nil) {
+        if let id {
+            network.range = .oneDay
+            network.selection = .episode(id)
+        }
+        module = .network
     }
 
     func openServer(_ id: UUID) {

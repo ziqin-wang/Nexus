@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 import NexusCore
 
-@main
 struct NexusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -86,7 +85,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppearanceController.apply(services.container.settings.appearance)
         services.activity.onChange = { [weak self] level in self?.services.container.setActivity(level) }
         services.activity.start()
+        observePower()
         Task { await services.container.start() }
+    }
+
+    /// Sleep and wake reach the network module directly: the minutes asleep are recorded as sleep,
+    /// not as an outage, and its history is written before the Mac sleeps.
+    private func observePower() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.services.container.systemWillSleep() }
+        }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.services.container.systemDidWake() }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

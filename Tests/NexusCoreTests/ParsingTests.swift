@@ -85,14 +85,4 @@ struct ParsingTests {
         #expect(s.gpuAvailability == .notDetected && s.gpus.isEmpty)
         #expect(s.gpuProcesses == nil)
     }
-
-    @Test func jsonPath() {
-        let json: Any = ["data": ["items": [["name": "a"], ["name": "b"]], "ok": true, "n": 3]]
-        #expect(JSONPath.stringify(JSONPath.value(in: json, path: "data.items[1].name")) == "b")
-        #expect(JSONPath.stringify(JSONPath.value(in: json, path: "$.data.ok")) == "true")
-        #expect(JSONPath.stringify(JSONPath.value(in: json, path: "data.n")) == "3")
-        #expect(JSONPath.value(in: json, path: "data.items[9].name") == nil)
-        #expect(JSONPath.parse("a..b") == nil)
-        #expect(JSONPath.parse("a[x]") == nil)
-    }
 }

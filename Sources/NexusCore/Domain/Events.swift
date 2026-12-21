@@ -1,6 +1,9 @@
 import Foundation
 
 public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    /// Categories that can still be produced (`baselineChange` only remains to read old events).
+    public static var current: [EventCategory] { allCases.filter { $0 != .baselineChange } }
+
     case serverOffline
     case serverRecovered
     case gpuIdle
@@ -21,7 +24,7 @@ public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Id
         case .serverRecovered: L("Server recovered")
         case .gpuIdle: L("GPU idle")
         case .gpuMemory: L("GPU memory")
-        case .networkCheck: L("Network check")
+        case .networkCheck: L("Network")
         case .baselineChange: L("Baseline change")
         case .taskCompleted: L("Task completed")
         case .taskFailed: L("Task failed")
@@ -37,7 +40,7 @@ public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Id
         case .serverRecovered: "checkmark.circle"
         case .gpuIdle: "moon.zzz"
         case .gpuMemory: "memorychip"
-        case .networkCheck: "point.3.filled.connected.trianglepath.dotted"
+        case .networkCheck: "network"
         case .baselineChange: "arrow.triangle.branch"
         case .taskCompleted: "flag.checkered"
         case .taskFailed: "exclamationmark.octagon"

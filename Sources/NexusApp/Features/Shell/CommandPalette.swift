@@ -31,11 +31,6 @@ struct CommandPalette: View {
                 router.selectedHost = h.id; router.open(.ssh)
             }
         }
-        list += w.network.topology.nodes.map { n in
-            Item(id: "n-\(n.id)", title: n.name, subtitle: L("Network node · %@", n.kind.title), symbol: n.symbol) {
-                router.selectedNode = n.id; router.open(.network)
-            }
-        }
         list += w.research.tasks.map { t in
             Item(id: "t-\(t.id)", title: t.name, subtitle: L("Experiment · %@ · %@", t.project, t.status.title), symbol: "flask") {
                 router.selectedTask = t.id; router.open(.research)
@@ -43,8 +38,8 @@ struct CommandPalette: View {
         }
         list += [
             Item(id: "a-read", title: L("Mark all notifications read"), subtitle: L("Action"), symbol: "checkmark.circle") { w.events.markAllRead() },
-            Item(id: "a-pause", title: w.network.isPaused ? L("Resume network checks") : L("Pause network checks"), subtitle: L("Action"), symbol: w.network.isPaused ? "play.circle" : "pause.circle") {
-                w.network.setPaused(!w.network.isPaused)
+            Item(id: "a-net", title: L("Network quality checks…"), subtitle: L("Action"), symbol: "stopwatch") {
+                router.open(.network); router.network.confirmingQuality = true
             },
             Item(id: "a-dash", title: L("Customize dashboard"), subtitle: L("Action"), symbol: "rectangle.3.group") {
                 router.open(.dashboard); router.showCustomizeDashboard = true

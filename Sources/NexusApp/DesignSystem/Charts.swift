@@ -31,7 +31,8 @@ enum ValueStyle {
     func axis(_ v: Double) -> String {
         switch self {
         case .percent: return "\(Int(v))%"
-        case .bytes, .rate: return v < 1 ? "0" : NXFormat.bytes(v, style: .decimal)
+        case .bytes: return v < 1 ? "0" : NXFormat.bytes(v, style: .decimal)
+        case .rate: return v < 1 ? "0" : NXFormat.rate(v)
         case .milliseconds: return "\(Int(v)) ms"
         case .watts: return "\(Int(v)) W"
         case .number: return NXFormat.compact(v)

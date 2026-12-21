@@ -25,7 +25,7 @@ public enum AppModule: String, Codable, Sendable, CaseIterable, Identifiable, Ha
         case .dashboard: "square.grid.2x2"
         case .localMonitor: "gauge.with.dots.needle.33percent"
         case .servers: "server.rack"
-        case .network: "point.3.filled.connected.trianglepath.dotted"
+        case .network: "network"
         case .ssh: "terminal"
         case .research: "flask"
         case .aiUsage: "sparkles"
@@ -57,7 +57,7 @@ public enum DashboardCard: String, Codable, Sendable, CaseIterable, Identifiable
         case .attention: L("Needs attention")
         case .fleet: L("Server fleet")
         case .gpu: L("GPU capacity")
-        case .network: L("Network health")
+        case .network: L("Network")
         case .research: L("Running experiments")
         case .subscriptions: L("Upcoming renewals")
         case .aiUsage: L("AI usage")
@@ -100,6 +100,7 @@ public struct DashboardCardConfig: Codable, Sendable, Hashable, Identifiable {
 }
 
 public enum MenuBarItem: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    // `networkIssues` keeps its stored name; it now shows the network's state.
     case cpu, memory, battery, gpu, servers, networkIssues, tasks, renewals, aiCost, aiTokens
 
     public var id: String { rawValue }
@@ -111,7 +112,7 @@ public enum MenuBarItem: String, Codable, Sendable, CaseIterable, Identifiable, 
         case .battery: L("Battery")
         case .gpu: L("GPU utilisation")
         case .servers: L("Servers online")
-        case .networkIssues: L("Network issues")
+        case .networkIssues: L("Network status")
         case .tasks: L("Running tasks")
         case .renewals: L("Upcoming renewals")
         case .aiCost: L("AI cost today")
@@ -181,6 +182,33 @@ public struct LocalAlertThresholds: Codable, Sendable, Equatable {
     }
 }
 
+/// The network module's choices. Quality checks are the only thing it sends, and stay off until the
+/// user confirms the targets; notifications about network problems are off by default too.
+public struct NetworkSettings: Codable, Sendable, Equatable {
+    /// Router echo plus a TCP handshake with each target, every 10 s (30 s on metered networks).
+    public var qualityChecks: Bool
+    /// Targets as the user confirmed them ("host" or "host:port"). Empty until first confirmed.
+    public var targets: [String]
+    /// Notify when the connection drops, the internet stops answering or slows for a while.
+    public var notifyProblems: Bool
+
+    public init(qualityChecks: Bool = false, targets: [String] = [], notifyProblems: Bool = false) {
+        self.qualityChecks = qualityChecks
+        self.targets = targets
+        self.notifyProblems = notifyProblems
+    }
+
+    /// The confirmed targets that still parse; quality checks need at least one.
+    public var qualityTargets: [QualityTarget] { targets.compactMap { try? QualityTarget.parse($0) } }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        qualityChecks = (try? c.decodeIfPresent(Bool.self, forKey: .qualityChecks)) ?? false
+        targets = (try? c.decodeIfPresent([String].self, forKey: .targets)) ?? []
+        notifyProblems = (try? c.decodeIfPresent(Bool.self, forKey: .notifyProblems)) ?? false
+    }
+}
+
 public struct AppSettings: Codable, Sendable, Equatable {
     public var schemaVersion: Int
     public var mode: AppMode
@@ -197,7 +225,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var privacy: PrivacySettings
     public var localAlerts: LocalAlertThresholds
     public var exchangeRates: ExchangeRates
-    public var networkScenario: NetworkScenario
+    public var network: NetworkSettings
     public var language: AppLanguage
     /// The user chose “Don't remind me again” for the AI usage help reminder.
     public var aiHelpDismissed: Bool
@@ -223,14 +251,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
         privacy = PrivacySettings()
         localAlerts = LocalAlertThresholds()
         exchangeRates = ExchangeRates()
-        networkScenario = .allHealthy
+        network = NetworkSettings()
         language = AppLanguage.systemDefault
         aiHelpDismissed = false
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, mode, liveModeConfirmedAt, appearance, disabledModules, refresh, retention, notifications
-        case menuBarItems, showMenuBarExtra, dashboardCards, privacy, localAlerts, exchangeRates, networkScenario, language, aiHelpDismissed
+        case menuBarItems, showMenuBarExtra, dashboardCards, privacy, localAlerts, exchangeRates, network, language, aiHelpDismissed
     }
 
     /// Tolerant decoding: unknown or missing keys fall back to defaults so old files keep working.
@@ -255,7 +283,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         privacy = (try? c.decodeIfPresent(PrivacySettings.self, forKey: .privacy)) ?? d.privacy
         localAlerts = (try? c.decodeIfPresent(LocalAlertThresholds.self, forKey: .localAlerts)) ?? d.localAlerts
         exchangeRates = (try? c.decodeIfPresent(ExchangeRates.self, forKey: .exchangeRates)) ?? d.exchangeRates
-        networkScenario = (try? c.decodeIfPresent(NetworkScenario.self, forKey: .networkScenario)) ?? d.networkScenario
+        network = (try? c.decodeIfPresent(NetworkSettings.self, forKey: .network)) ?? d.network
         language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? d.language
         aiHelpDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .aiHelpDismissed)) ?? d.aiHelpDismissed
         // Schema 2 (1.3): today's AI cost joins the menu bar once; removing it later sticks.

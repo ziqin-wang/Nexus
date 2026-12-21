@@ -10,7 +10,7 @@ public final class Workspace {
     public let history: HistoryStore
     public let events: EventStore
     public let servers: ServerStore
-    public let network: NetworkStore
+    public let network: NetworkMonitor
     public let ssh: SSHStore
     public let subscriptions: SubscriptionStore
     public let ai: AIUsageStore
@@ -32,12 +32,9 @@ public final class Workspace {
         let serverProvider: ServerMetricsProvider = simulated
             ? MockServerProvider(clock: clock)
             : SSHServerProvider(gate: gate, knownHostsPath: directory.knownHostsURL(mode).path)
-        let probeProvider: ProbeProvider = simulated
-            ? MockProbeProvider(clock: clock)
-            : LiveProbeProvider(gate: gate, secrets: secrets)
-
         servers = ServerStore(provider: serverProvider, history: history, files: files, writer: writer, clock: clock, settings: settings, post: post)
-        network = NetworkStore(provider: probeProvider, history: history, files: files, writer: writer, clock: clock, settings: settings, post: post)
+        network = NetworkMonitor(mode: mode, folder: inMemoryHistory ? nil : directory.workspace(mode).appendingPathComponent("network-history", isDirectory: true),
+                                 clock: clock, settings: settings, post: post)
         ssh = SSHStore(files: files, writer: writer, gate: gate, launcher: launcher, clock: clock)
         subscriptions = SubscriptionStore(files: files, writer: writer, clock: clock, post: post)
         ai = AIUsageStore(files: files, writer: writer, clock: clock)
@@ -47,7 +44,6 @@ public final class Workspace {
     func load(now: Date) async {
         let seed = mode == .simulation
         servers.load(seed: seed ? SeedData.servers(now: now) : nil)
-        network.load(seedTopology: seed ? SeedData.topology() : nil, seedProbes: seed ? SeedData.probes() : nil)
         ssh.load(seed: seed ? SeedData.sshHosts(now: now) : nil)
         // AI usage and subscriptions are personal records: never seeded, in either mode.
         subscriptions.load(seed: nil)
@@ -88,6 +84,11 @@ public final class Workspace {
     func setActivity(_ level: ActivityLevel) {
         servers.setActivity(level)
         network.setActivity(level)
+    }
+
+    /// Writes what is buffered (network history) without stopping anything.
+    func flush() {
+        network.flush()
     }
 }
 
@@ -201,6 +202,19 @@ public final class AppContainer {
         if s.isEnabled(.network) { workspace.network.start() } else { workspace.network.stop() }
     }
 
+    /// Applies changed network settings (quality checks, targets) to the running monitor.
+    public func applyNetworkSettings() {
+        workspace.network.applySettings()
+    }
+
+    public func systemWillSleep() {
+        workspace.network.systemWillSleep()
+    }
+
+    public func systemDidWake() {
+        workspace.network.systemDidWake()
+    }
+
     /// Switches workspaces. Live mode requires `confirmed == true` (the UI shows a disclosure first).
     public func switchMode(to mode: AppMode, confirmed: Bool) async throws {
         guard mode != workspace.mode else { return }
@@ -232,7 +246,7 @@ public final class AppContainer {
         workspace.stop()
         await writer.flush()
         let ws = directory.workspace(.simulation)
-        for name in ["servers.json", "topology.json", "probes.json", "ssh-hosts.json", "research.json"] {
+        for name in ["servers.json", "ssh-hosts.json", "research.json"] {
             try? FileManager.default.removeItem(at: ws.appendingPathComponent(name))
         }
         await workspace.history.eraseAll()
@@ -254,7 +268,7 @@ public final class AppContainer {
     public func exportConfiguration(includeConnectionDetails: Bool) throws -> Data {
         let w = workspace
         let bundle = ConfigBundle(exportedAt: clock.now, includesConnectionDetails: true, servers: w.servers.servers, sshHosts: w.ssh.hosts,
-                                  topology: w.network.topology, probes: w.network.probes, subscriptions: w.subscriptions.subscriptions,
+                                  subscriptions: w.subscriptions.subscriptions,
                                   research: w.research.tasks, aiRecords: w.ai.records, aiQuotas: w.ai.quotas)
         return try ConfigBundle.encoder().encode(includeConnectionDetails ? bundle : bundle.redactingConnectionDetails())
     }
@@ -266,20 +280,15 @@ public final class AppContainer {
         let w = workspace
         func unique<T:Identifiable>(_ items:[T]) -> Bool { Set(items.map(\.id)).count == items.count }
         guard bundle.includesConnectionDetails, unique(bundle.servers), unique(bundle.sshHosts),
-              unique(bundle.probes), unique(bundle.topology.nodes), unique(bundle.topology.edges),
-              unique(bundle.subscriptions),unique(bundle.research),unique(bundle.aiRecords),unique(bundle.aiQuotas),
-              bundle.topology.nodes.count <= 500,bundle.topology.edges.count <= 2000,
-              bundle.topology.edges.allSatisfy({ bundle.topology.node($0.from) != nil && bundle.topology.node($0.to) != nil && $0.from != $0.to })
+              unique(bundle.subscriptions), unique(bundle.research), unique(bundle.aiRecords), unique(bundle.aiQuotas)
               else { throw ValidationError.invalidPath }
         let servers = try bundle.servers.map { try $0.validated() }
         let hosts = try bundle.sshHosts.map { try $0.validated() }
-        let probes = try bundle.probes.map { try $0.validated() }
         let subs = try bundle.subscriptions.map { try $0.validated() }
         let research = try bundle.research.map { try $0.validated() }
         let records = try bundle.aiRecords.map { try $0.validated() }
         w.servers.replaceAll(servers)
         w.ssh.replaceAll(hosts)
-        w.network.replaceAll(topology: bundle.topology, probes: probes)
         w.subscriptions.replaceAll(subs)
         w.research.replaceAll(research)
         w.ai.replaceAll(records: records, quotas: bundle.aiQuotas)
@@ -293,6 +302,7 @@ public final class AppContainer {
         usage.stop()
         local.stop()
         workspace.stop()
+        workspace.flush()
         await localHistory.flush(now: clock.now, includeOpen: true)
         await workspace.history.flush(now: clock.now, includeOpen: true)
         await writer.flush()
@@ -349,15 +359,11 @@ public final class AppContainer {
                 }
             }
         }
-        if s.isEnabled(.network) {
-            for p in w.network.probes {
-                if case .down(let n) = w.network.health(p) {
-                    items.append(Attention(id: "probe-\(p.id)", kind: .network, severity: p.role == .reachability ? .critical : .warning,
-                                           title: p.name, detail: L("%@ consecutive failures · %@", n, w.network.scopeDescription(p.scope)), module: .network))
-                } else if let last = w.network.results[p.id]?.last, last.baselineMatched == false {
-                    items.append(Attention(id: "base-\(p.id)", kind: .network, severity: .warning, title: L("Baseline mismatch"),
-                                           detail: L("%@ observed “%@”", p.name, last.observedValue ?? "—"), module: .network))
-                }
+        if s.isEnabled(.network), w.network.isRunning {
+            let g = w.network.glance(now: clock.now)
+            if g.verdict.level == .problem || g.verdict.level == .attention {
+                items.append(Attention(id: "network", kind: .network, severity: g.verdict.level == .problem ? .warning : .info,
+                                       title: g.verdict.title, detail: g.overview.detail, module: .network))
             }
         }
         if s.isEnabled(.subscriptions) {

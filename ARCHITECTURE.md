@@ -18,9 +18,9 @@ Presentation (NexusApp)   DesignSystem · Features/* · Shell · MenuBar · App
 Stores (NexusCore)        AppContainer · Workspace · *Store（@MainActor @Observable）
         │
 Services                  LiveAccessGate · RepeatingTask · RefreshPolicy · NotificationDispatcher · TerminalLauncher
-Providers                 LocalMetricsProvider · ServerMetricsProvider · ProbeProvider（Mock / Live）
-Logic                     LinuxParsers · RemoteQuery · ExpectationEvaluator · NetworkStatusEvaluator
-                          SubscriptionMath · AIUsageMath · TopologyLayout · ConfigBundle
+Providers                 LocalMetricsProvider · ServerMetricsProvider · NetworkObservationSource（System / Simulated）
+Logic                     LinuxParsers · RemoteQuery · SubscriptionMath · AIUsageMath · ConfigBundle
+                          NetworkEpisodes · NetworkRange（网络历史的规则与区间，见 NETWORK.md）
 Data                      DataDirectory · JSONFileStore · DocumentWriter · HistoryStore(SQLite) · SecretStore
 Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Localization · Validation · Formatting
 ```
@@ -38,7 +38,7 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 - `LocalMonitorStore` + 本机历史库 `local-history.sqlite`（本机数据在两种模式下都是真实的）
 - 当前 `Workspace`
 
-`Workspace` 按模式整体创建：`Simulation/` 或 `Live/` 目录，各自的 `history.sqlite`、事件库、服务器/拓扑/检测/SSH/订阅/AI/科研数据。
+`Workspace` 按模式整体创建：`Simulation/` 或 `Live/` 目录，各自的 `history.sqlite`、事件库、服务器/SSH/订阅/AI/科研数据；正式工作区另有 `network-history/`（每分钟网络摘要，保留 8 天）。
 - 模拟工作区首次创建时写入 `SeedData`（虚构数据，主机均为 `.test` 保留域名或 RFC 5737/3849 文档地址）。
 - 正式运行工作区初始为空。
 - 切换模式会停止旧工作区的全部采集、刷新落盘、再加载新工作区——模拟数据与真实配置不可能混在一起。
@@ -49,11 +49,11 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 |---|---|---|
 | 本机 | `SystemMetricsSampler`（actor：host_processor_info、host_statistics64、sysctl、IOKit 电源与 IORegistry、NET_RT_IFLIST2 聚合计数） | 2 s / 10 s（低电量模式、严重热状态时再放慢） |
 | 服务器 | `MockServerProvider` / `SSHServerProvider`（`/usr/bin/ssh`，参数向量，无 shell） | 每台服务器自定义（默认 30 s）/ ×3 |
-| 网络检测 | `MockProbeProvider` / `LiveProbeProvider`（Network.framework TCP、URLSession、getaddrinfo、无特权 ICMP） | 每项检测自定义 / ×3 |
+| 网络 | `SystemNetworkSource`（NWPathMonitor、SystemConfiguration、CoreWLAN、接口计数，只读）/ `SimulatedNetworkSource`；质量检测 `QualityProbes`（无特权 ICMP 回显、TCP 握手，默认关闭） | 观测 5 s / 15 s；检测 10 s（按流量计费、低数据、低电量模式 30 s） |
 
 - `RepeatingTask`：主线程上的单飞循环；重新启动会替换旧循环，迭代之间不会重叠，退出或停用时取消。
 - `ActivityMonitor` 根据主窗口可见性、应用是否激活、菜单栏面板是否打开得出 `ActivityLevel`，`RefreshPolicy` 据此计算间隔。
-- 失败处理：服务器连续 2 次失败判为离线，之后按 `ExponentialBackoff`（基数为轮询间隔，最大 10 分钟）重试；网络检测按每项的连续失败阈值判定故障。
+- 失败处理：服务器连续 2 次失败判为离线，之后按 `ExponentialBackoff`（基数为轮询间隔，最大 10 分钟）重试；网络问题按 NETWORK.md 中的固定规则从每分钟摘要判定。
 - 所有耗时操作有超时：`withTimeout`、`SystemCommandRunner`（超时或取消时终止子进程）、URLSession / NWConnection 超时。
 
 ## 5. 历史数据
@@ -93,7 +93,6 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 |---|---|
 | 新的本机指标 | 在 `LocalSnapshot` 增加 `Measured<T>` 字段，在 `SystemMetricsSampler` 中采集，在 `LocalSeries` 中加历史序列 |
 | 新的服务器数据源（如 ROCm、DCGM） | 实现 `ServerMetricsProvider`；若需远程命令，扩展 `RemoteQuery` 的常量白名单并补充解析器与测试 |
-| 新的检测类型 | 在 `ProbeKind` 中添加，在 `LiveProbeProvider` 与 `MockProbeProvider` 中实现观测，必要时扩展 `Expectation` |
 | 新的模块 | 在 `AppModule` 和 `DashboardCard` 中登记，新增 Store（放入 `Workspace`）与 `Features/<Module>` 视图 |
 | 官方 AI 用量接口 | 新建 Provider 产出 `AIUsageRecord(provenance: .official)`，经 `LiveAccessGate` 授权，只在用户配置后启用 |
 | 新语言 | 新增 `AppLanguage` case 与对应翻译表，`check_l10n.py` 可复用 |

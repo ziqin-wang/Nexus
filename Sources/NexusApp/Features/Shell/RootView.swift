@@ -43,7 +43,7 @@ struct ModuleHost: View {
                 case .dashboard: DashboardView()
                 case .localMonitor: LocalMonitorView()
                 case .servers: ServersView()
-                case .network: NetworkView()
+                case .network: NetworkPage()
                 case .ssh: SSHView()
                 case .research: ResearchView()
                 case .aiUsage: AIUsageView()

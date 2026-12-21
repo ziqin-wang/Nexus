@@ -104,7 +104,7 @@ struct HealthCard: View {
 
     var body: some View {
         let w = container.workspace
-        let net = w.network.summary
+        let net = w.network.glance(now: .now)
         let gpu = w.servers.gpuSummary
         Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
@@ -116,8 +116,8 @@ struct HealthCard: View {
                          tone: w.servers.offlineCount > 0 ? .critical : (w.servers.monitored.isEmpty ? .neutral : .good), module: .servers)
                     tile(L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", detail: gpu.total > 0 ? L("busy · %@ idle", gpu.idle) : L("none reporting"),
                          tone: gpu.total == 0 ? .neutral : .good, module: .servers)
-                    tile(L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)", detail: net.totalChecks == net.checksPaused ? L("Paused") : net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing"),
-                         tone: w.network.isPaused || net.totalChecks == net.checksPaused ? .paused : (net.issueCount > 0 ? .warning : (net.totalChecks == 0 ? .neutral : .good)), module: .network)
+                    tile(L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? net.overview.link?.kind.title ?? "—", detail: net.verdict.title,
+                         tone: net.verdict.level.tone, module: .network)
                     tile(L("Experiments"), value: "\(w.research.running.count)", detail: L("running"), tone: .info, module: .research)
                     tile(L("Renewals"), value: "\(w.subscriptions.upcoming(days: 7).count)", detail: L("within 7 days"), tone: .neutral, module: .subscriptions)
                 }
@@ -435,38 +435,15 @@ struct GPUCapacityCard: View {
 
 struct NetworkHealthCard: View {
     @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
 
     var body: some View {
-        let net = container.workspace.network
-        let s = net.summary
+        let monitor = container.workspace.network
         Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("Network health"), symbol: "point.3.filled.connected.trianglepath.dotted", module: .network, simulated: net.isSimulated)
-                if net.isPaused {
-                    StatusPill(tone: .paused, text: L("Checks paused"))
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    row(L("Nodes online"), "\(s.nodesOnline)", .good)
-                    row(L("Nodes unreachable"), "\(s.nodesUnreachable)", s.nodesUnreachable > 0 ? .critical : .neutral)
-                    row(L("Status unknown"), "\(s.nodesUnknown)", .neutral)
-                    Divider().padding(.vertical, 2)
-                    row(L("Checks passing"), "\(s.checksPassing)/\(s.totalChecks)", s.checksDown > 0 ? .warning : .good)
-                    row(L("Paths verified"), "\(s.edgesVerified)/\(s.edgesVerified + s.edgesUnverified)", .info)
-                    row(L("End-to-end failing"), "\(s.endToEndFailing)", s.endToEndFailing > 0 ? .critical : .neutral)
-                }
-                if net.isSimulated {
-                    Text(L("Scenario: %@", net.scenario.title)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                }
+            VStack(alignment: .leading, spacing: NX.Space.s) {
+                DashCardHeader(title: L("Network"), symbol: "network", module: .network, simulated: monitor.isSimulated)
+                NetworkCardBody(monitor: monitor, now: .now) { router.openNetwork(episode: $0) }
             }
-        }
-    }
-
-    private func row(_ label: String, _ value: String, _ tone: Tone) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: tone.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(tone.color).frame(width: 12)
-            Text(label).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-            Spacer()
-            Text(value).font(NX.Font.bodyMedium).monospacedDigit()
         }
     }
 }

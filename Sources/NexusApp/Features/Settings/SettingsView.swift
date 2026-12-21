@@ -167,7 +167,7 @@ struct LiveModeSheet: View {
                 .font(NX.Font.body).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 bullet("server.rack", L("Servers you enable are polled over SSH with one fixed, read-only query, using your SSH agent or the key file you chose."))
-                bullet("point.3.filled.connected.trianglepath.dotted", L("Network checks you enable send ICMP, TCP, HTTP(S) or DNS traffic to the targets you entered."))
+                bullet("network", L("The Network page reads this Mac's connection, router, DNS and Wi-Fi signal from macOS and keeps a week of minute summaries on this Mac. It sends nothing until you turn on quality checks."))
                 bullet("terminal", L("“Connect in Terminal” opens Terminal and starts ssh when you click it."))
                 bullet("lock.shield", L("No telemetry, no cloud service, no automatic discovery. Configuration stays in your data folder with owner-only permissions."))
             }
@@ -228,6 +228,7 @@ struct MonitoringSettings: View {
 
     var body: some View {
         Form {
+            if container.settings.isEnabled(.network) { NetworkSettingsSection() }
             Section {
                 Picker(L("This Mac, window visible"), selection: setting(container, \.refresh.localForeground)) {
                     ForEach([1.0, 2, 3, 5, 10], id: \.self) { Text(L("Every %@ s", Int($0))).tag($0) }
@@ -235,7 +236,7 @@ struct MonitoringSettings: View {
                 Picker(L("This Mac, in background"), selection: setting(container, \.refresh.localBackground)) {
                     ForEach([5.0, 10, 20, 30, 60], id: \.self) { Text(L("Every %@ s", Int($0))).tag($0) }
                 }
-                Picker(L("Servers & checks in background"), selection: setting(container, \.refresh.backgroundMultiplier)) {
+                Picker(L("Servers in background"), selection: setting(container, \.refresh.backgroundMultiplier)) {
                     ForEach([1.0, 2, 3, 5], id: \.self) { Text(L("%@× slower", Int($0))).tag($0) }
                 }
                 Toggle(L("Slow down further in Low Power Mode"), isOn: setting(container, \.refresh.respectLowPowerMode))
@@ -263,6 +264,81 @@ struct MonitoringSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Network
+
+/// Quality checks (the only thing the network module sends), problem notifications and the
+/// history kept on this Mac.
+struct NetworkSettingsSection: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(ToastCenter.self) private var toasts
+    @State private var editingTargets = false
+    @State private var confirmClear = false
+
+    private var network: NetworkSettings { container.settings.network }
+    private var monitor: NetworkMonitor { container.workspace.network }
+
+    var body: some View {
+        Section {
+            if container.mode == .live {
+                Toggle(isOn: Binding(get: { network.qualityChecks && !network.qualityTargets.isEmpty }, set: { on in
+                    if on, network.qualityTargets.isEmpty { editingTargets = true } else { setQuality(on) }
+                })) {
+                    Text(L("Quality checks"))
+                    Text(L("Latency to your router and the internet, every 10 seconds"))
+                }
+                LabeledContent(L("Targets")) {
+                    HStack(spacing: NX.Space.s) {
+                        Text(network.qualityTargets.isEmpty ? L("Not set") : network.qualityTargets.map(\.display).joined(separator: ", "))
+                            .font(NX.Font.mono).foregroundStyle(NX.textSecondary).lineLimit(1).truncationMode(.middle)
+                        Button(L("Edit…")) { editingTargets = true }
+                    }
+                }
+            } else {
+                LabeledContent(L("Quality checks"), value: L("Simulated, nothing is sent"))
+            }
+            Toggle(isOn: setting(container, \.network.notifyProblems)) {
+                Text(L("Notify about network problems"))
+                Text(L("When the connection drops or the internet stops answering for 2 minutes, or stays slow for 5. Once per problem."))
+            }
+            if container.mode == .live {
+                LabeledContent(L("History")) {
+                    HStack(spacing: NX.Space.s) {
+                        Text(L("7 days, on this Mac · %@", NXFormat.bytes(UInt64(max(0, monitor.storedBytes)), style: .file)))
+                            .foregroundStyle(NX.textSecondary)
+                        Button(L("Clear…"), role: .destructive) { confirmClear = true }
+                    }
+                }
+            }
+        } header: { Text(L("Network")) } footer: {
+            Text(container.mode == .live
+                 ? L("Observation only reads what macOS reports and sends nothing. Quality checks send one ICMP echo to the router and one TCP handshake to each target; they are off until you turn them on. The history holds one summary per minute, with no network names or addresses.")
+                 : L("Simulation mode shows a fictional network. Nothing on this Mac is read and nothing is sent."))
+        }
+        .sheet(isPresented: $editingTargets) {
+            NetworkQualitySheet(initial: network.qualityTargets, simulated: false) { targets in
+                container.settingsStore.update {
+                    $0.network.targets = targets.map(\.display)
+                    $0.network.qualityChecks = true
+                }
+                container.applyNetworkSettings()
+            }
+        }
+        .confirmationDialog(L("Clear the network history?"), isPresented: $confirmClear) {
+            Button(L("Clear History"), role: .destructive) {
+                monitor.clearHistory()
+                toasts.show(L("Network history cleared"))
+            }
+        } message: {
+            Text(L("The minute summaries of the last 7 days are deleted from this Mac. This cannot be undone."))
+        }
+    }
+
+    private func setQuality(_ on: Bool) {
+        container.settingsStore.update { $0.network.qualityChecks = on }
+        container.applyNetworkSettings()
     }
 }
 
@@ -301,7 +377,7 @@ struct NotificationSettings: View {
                 }
             }
             Section(L("Categories")) {
-                ForEach(EventCategory.allCases) { c in
+                ForEach(EventCategory.current) { c in
                     Toggle(isOn: Binding(get: { !container.settings.notifications.disabledCategories.contains(c) }, set: { on in
                         container.settingsStore.update { if on { $0.notifications.disabledCategories.remove(c) } else { $0.notifications.disabledCategories.insert(c) } }
                     })) { Label(c.title, systemImage: c.symbol) }
@@ -374,10 +450,10 @@ struct PrivacySettingsView: View {
                     Button(L("Export Configuration…")) { export() }
                     Button(L("Import Configuration…")) { pickImport() }
                 }
-                Button(L("Import servers and topology…")) { showInfrastructure = true }
+                Button(L("Import servers…")) { showInfrastructure = true }
                     .disabled(container.mode != .live)
                 if container.mode != .live { Text(L("Switch to Live mode first.")).foregroundStyle(.secondary) }
-                Text(L("Secrets are never exported. Imported servers and checks arrive switched off."))
+                Text(L("Secrets are never exported. Imported servers arrive with monitoring switched off."))
                     .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
             } header: { Text(L("Export & import")) }
             Section {
@@ -404,7 +480,7 @@ struct PrivacySettingsView: View {
                     do { try container.importConfiguration(data); toasts.show(L("Configuration imported")) } catch { importError = error.localizedDescription }
                 }
             }
-        } message: { Text(L("Servers, hosts, topology, checks, subscriptions, experiments and AI records in the current workspace will be replaced.")) }
+        } message: { Text(L("Servers, hosts, subscriptions, experiments and AI records in the current workspace will be replaced.")) }
         .confirmationDialog(L("Erase this Mac's metric history?"), isPresented: $confirmErase) {
             Button(L("Erase"), role: .destructive) { Task { await container.eraseLocalHistory(); footprint = await container.storageFootprint(); toasts.show(L("Local history erased")) } }
         }

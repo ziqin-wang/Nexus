@@ -19,7 +19,7 @@ struct MenuBarLabel: View {
                 case .battery: Text(snap?.battery.value.map { "\(Int(($0.level * 100).rounded()))%\($0.state == .charging ? "⚡︎" : "")" } ?? "")
                 case .gpu: Text(w.servers.gpuSummary.averageUtilization.map { "GPU \(Int($0))%" } ?? "GPU –")
                 case .servers: Text("\(w.servers.onlineCount)/\(w.servers.monitored.count)")
-                case .networkIssues: Text(L("NET %@", w.network.summary.issueCount))
+                case .networkIssues: Text("NET \(w.network.glance(now: .now).menuBarText)")
                 case .tasks: Text(L("RUN %@", w.research.running.count))
                 case .renewals: Text(L("DUE %@", w.subscriptions.upcoming(days: 7).count))
                 case .aiCost: if let d = aiToday { Text(NXFormat.usd(d.totals.cost)) }
@@ -38,7 +38,7 @@ struct MenuBarLabel: View {
 
     private var hasIssue: Bool {
         let w = container.workspace
-        return w.servers.offlineCount > 0 || w.network.summary.issueCount > 0
+        return w.servers.offlineCount > 0 || (w.network.isRunning && w.network.glance(now: .now).verdict.level == .problem)
     }
 }
 
@@ -51,7 +51,7 @@ struct MenuBarPanel: View {
         let snap = container.local.latest
         let w = container.workspace
         let gpu = w.servers.gpuSummary
-        let net = w.network.summary
+        let net = w.network.glance(now: .now)
         VStack(alignment: .leading, spacing: 12) {
             header
             HStack(spacing: 8) {
@@ -67,9 +67,10 @@ struct MenuBarPanel: View {
             row(symbol: "square.grid.3x3.fill", title: L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—",
                 detail: gpu.total > 0 ? L("busy · %@ idle · avg %@%", gpu.idle, Int(gpu.averageUtilization ?? 0)) : L("none reporting"),
                 tone: .info, module: .servers)
-            row(symbol: "point.3.filled.connected.trianglepath.dotted", title: L("Network"), value: "\(net.checksPassing)/\(net.totalChecks)",
-                detail: w.network.isPaused ? L("paused") : (net.issueCount > 0 ? LP("%@ issue", "%@ issues", net.issueCount) : L("checks passing")),
-                tone: w.network.isPaused ? .paused : (net.issueCount > 0 ? .warning : .good), module: .network)
+            if container.settings.isEnabled(.network) {
+                row(symbol: net.overview.symbol, title: L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? "",
+                    detail: net.verdict.title, tone: net.verdict.level.tone, module: .network)
+            }
             if container.settings.isEnabled(.aiUsage) && container.usage.enabled {
                 Divider()
                 AIUsageMenuSection { open(.aiUsage) }

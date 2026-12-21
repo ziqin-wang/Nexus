@@ -35,13 +35,13 @@ struct Sidebar: View {
                 Text(module.title)
                 Spacer()
                 if let badge = badge(for: module) {
-                    Text("\(badge.count)")
+                    Text(badge.count.map { "\($0)" } ?? "!")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .foregroundStyle(badge.tone == .neutral ? NX.textSecondary : .white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(badge.tone == .neutral ? NX.track : badge.tone.color, in: Capsule())
-                        .accessibilityLabel(L("%@ items need attention", badge.count))
+                        .accessibilityLabel(badge.count.map { L("%@ items need attention", $0) } ?? L("Needs attention"))
                 }
             }
         } icon: {
@@ -56,15 +56,16 @@ struct Sidebar: View {
         return "⌘\(i + 1)"
     }
 
-    private func badge(for module: AppModule) -> (count: Int, tone: Tone)? {
+    /// A count, or nil for a single "!" (the network has a problem right now).
+    private func badge(for module: AppModule) -> (count: Int?, tone: Tone)? {
         let w = container.workspace
         switch module {
         case .servers:
             let n = w.servers.offlineCount
             return n > 0 ? (n, .critical) : nil
         case .network:
-            let n = w.network.summary.issueCount
-            return n > 0 ? (n, .warning) : nil
+            guard w.network.isRunning else { return nil }
+            return w.network.glance(now: .now).verdict.level == .problem ? (nil, .warning) : nil
         case .notifications:
             let n = w.events.unreadCount
             return n > 0 ? (n, .neutral) : nil
