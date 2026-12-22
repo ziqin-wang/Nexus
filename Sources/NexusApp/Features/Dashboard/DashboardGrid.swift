@@ -21,7 +21,7 @@ struct DashboardGrid: Layout {
     }
 
     static func columns(for width: CGFloat) -> Int {
-        width >= 1_060 ? 4 : (width >= 680 ? 2 : 1)
+        width >= 1_440 ? 4 : (width >= 700 ? 2 : 1)
     }
 
     private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
@@ -31,7 +31,8 @@ struct DashboardGrid: Layout {
         var current = Row()
         var used = 0
         for (i, sv) in subviews.enumerated() {
-            let span = min(cols, max(1, sv[DashboardSpan.self]))
+            // Two columns: every card takes one, so wide windows never stretch a few figures across the page.
+            let span = cols < 4 ? 1 : min(cols, max(1, sv[DashboardSpan.self]))
             if used + span > cols {
                 rows.append(current)
                 current = Row()

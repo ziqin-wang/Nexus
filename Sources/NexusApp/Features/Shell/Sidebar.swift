@@ -5,50 +5,69 @@ struct Sidebar: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
+    /// My own work first, then the machines it runs on.
     private let sections: [(String, [AppModule])] = [
         ("", [.dashboard]),
-        ("Monitor", [.localMonitor, .servers, .network]),
-        ("Operate", [.ssh, .research]),
-        ("Track", [.aiUsage, .subscriptions]),
+        ("Work", [.research, .subscriptions, .aiUsage]),
+        ("Devices", [.localMonitor, .servers, .network, .ssh]),
         ("System", [.notifications, .settings]),
     ]
 
+    private var visible: [(String, [AppModule])] {
+        sections.map { ($0.0, $0.1.filter { container.settings.isEnabled($0) || !$0.canDisable }) }.filter { !$0.1.isEmpty }
+    }
+
     var body: some View {
-        @Bindable var router = router
-        List(selection: Binding(get: { router.module }, set: { if let m = $0 { router.module = m } })) {
-            ForEach(sections, id: \.0) { section in
-                Section(L(section.0)) {
-                    ForEach(section.1.filter { container.settings.isEnabled($0) || !$0.canDisable }) { module in
-                        row(module)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(visible, id: \.0) { title, modules in
+                    if !title.isEmpty {
+                        Text(L(title)).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
+                            .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4)
+                            .accessibilityAddTraits(.isHeader)
                     }
+                    ForEach(modules) { row($0) }
                 }
             }
+            .padding(.horizontal, 10)
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .top, spacing: 0) { brand }
+        .scrollIndicators(.never)
+        .focusable()
+        .focusEffectDisabled()
+        .onMoveCommand(perform: step)
+        .safeAreaInset(edge: .top, spacing: 0) { search }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
     private func row(_ module: AppModule) -> some View {
-        Label {
-            HStack {
-                Text(module.title)
-                Spacer()
-                if let badge = badge(for: module) {
-                    Text(badge.count.map { "\($0)" } ?? "!")
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(badge.tone == .neutral ? NX.textSecondary : .white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(badge.tone == .neutral ? NX.track : badge.tone.color, in: Capsule())
-                        .accessibilityLabel(badge.count.map { L("%@ items need attention", $0) } ?? L("Needs attention"))
-                }
+        let selected = router.module == module
+        return Button { router.module = module } label: {
+            HStack(spacing: 8) {
+                Image(systemName: module.symbol).font(.system(size: 13)).frame(width: 20)
+                    .foregroundStyle(selected ? NX.accent : NX.textSecondary)
+                Text(module.title).font(NX.Font.body).fontWeight(selected ? .medium : .regular).foregroundStyle(selected ? NX.accent : NX.textPrimary)
+                Spacer(minLength: 4)
+                if let badge = badge(for: module) { badge.font(NX.Font.caption).foregroundStyle(NX.textTertiary) }
             }
-        } icon: {
-            Image(systemName: module.symbol)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .contentShape(Rectangle())
         }
-        .tag(module)
+        .buttonStyle(.plain)
+        .hoverHighlight(radius: 7, selected: selected)
         .help("\(module.title) (\(shortcut(module)))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func step(_ direction: MoveCommandDirection) {
+        let all = visible.flatMap(\.1)
+        guard let i = all.firstIndex(of: router.module) else { return }
+        switch direction {
+        case .up where i > 0: router.module = all[i - 1]
+        case .down where i + 1 < all.count: router.module = all[i + 1]
+        default: break
+        }
     }
 
     private func shortcut(_ m: AppModule) -> String {
@@ -56,82 +75,68 @@ struct Sidebar: View {
         return "⌘\(i + 1)"
     }
 
-    /// A count, or nil for a single "!" (the network has a problem right now).
-    private func badge(for module: AppModule) -> (count: Int?, tone: Tone)? {
+    /// Only what waits for the user: something is down, due or unread.
+    private func badge(for module: AppModule) -> Text? {
         let w = container.workspace
+        func count(_ n: Int, _ color: Color? = nil) -> Text? {
+            guard n > 0 else { return nil }
+            let text = Text("\(n)").monospacedDigit()
+            return color.map { text.foregroundStyle($0) } ?? text
+        }
         switch module {
-        case .servers:
-            let n = w.servers.offlineCount
-            return n > 0 ? (n, .critical) : nil
+        case .servers: return count(w.servers.offlineCount, NX.critical)
         case .network:
-            guard w.network.isRunning else { return nil }
-            return w.network.glance(now: .now).verdict.level == .problem ? (nil, .warning) : nil
-        case .notifications:
-            let n = w.events.unreadCount
-            return n > 0 ? (n, .neutral) : nil
-        case .research:
-            let n = w.research.running.count
-            return n > 0 ? (n, .neutral) : nil
-        default:
-            return nil
+            guard w.network.isRunning, w.network.glance(now: .now).verdict.level == .problem else { return nil }
+            return Text("!").foregroundStyle(NX.warning)
+        case .notifications: return count(w.events.unreadCount)
+        case .research: return count(w.research.agenda().today.count)
+        case .subscriptions:
+            return count(w.subscriptions.insights().filter {
+                switch $0.kind {
+                case .overdue: true
+                case .trialEnding(let days): days <= 3
+                default: false
+                }
+            }.count, NX.warning)
+        default: return nil
         }
     }
 
-    private var brand: some View {
-        HStack(spacing: 8) {
-            BrandMark(size: 22)
-            Text(L("NEXUS")).font(.system(size: 13, weight: .bold)).tracking(1.6)
-            Spacer()
-            Menu {
-                ForEach(AppLanguage.allCases) { lang in
-                    Button {
-                        LanguageSwitcher.apply(lang, container: container)
-                    } label: {
-                        if lang == container.settings.language { Label(lang.nativeName, systemImage: "checkmark") } else { Text(lang.nativeName) }
-                    }
-                }
-            } label: {
-                Text(container.settings.language == .english ? "EN" : "中")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(width: 22, height: 18)
-                    .background(NX.track, in: RoundedRectangle(cornerRadius: 5))
+    private var search: some View {
+        Button { router.showPalette = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
+                Text(L("Search or run")).font(NX.Font.callout)
+                Spacer(minLength: 0)
+                Text("⌘K").font(NX.Font.caption)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(L("Language"))
-            .accessibilityLabel(L("Language"))
-            Button { router.showPalette = true } label: {
-                Image(systemName: "command").font(.system(size: 11, weight: .semibold))
-            }
-            .buttonStyle(.borderless)
-            .help(L("Command palette (⌘K)"))
-            .accessibilityLabel(L("Command palette (⌘K)"))
+            .foregroundStyle(NX.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(NX.track, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
         .padding(.bottom, 8)
+        .accessibilityLabel(L("Command palette (⌘K)"))
     }
 
     private var footer: some View {
-        Button { router.open(.settings) } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(container.mode == .simulation ? NX.simulated : NX.good)
-                    .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(container.mode == .simulation ? L("Simulation Mode") : L("Live Mode")).font(NX.Font.captionMedium)
-                    Text(container.mode == .simulation ? L("Fictional data · no external access") : L("Real data · user-enabled sources"))
-                        .font(.system(size: 10)).foregroundStyle(NX.textTertiary)
-                }
-                Spacer()
+        let simulated = container.mode == .simulation
+        return Button { router.open(.settings) } label: {
+            HStack(spacing: 7) {
+                BrandMark(size: 16)
+                Text(simulated ? L("Simulation Mode") : L("Live Mode")).font(NX.Font.caption).foregroundStyle(simulated ? NX.simulated : NX.textSecondary)
+                Spacer(minLength: 0)
             }
-            .padding(10)
-            .background(NX.track, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(12)
-        .help(L("Change mode in Settings › General"))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .help((simulated ? L("Fictional data · no external access") : L("Real data · user-enabled sources")) + "\n" + L("Change mode in Settings › General"))
     }
 }
 

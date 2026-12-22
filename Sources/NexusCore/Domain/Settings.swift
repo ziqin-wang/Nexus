@@ -1,7 +1,8 @@
 import Foundation
 
 public enum AppModule: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
-    case dashboard, localMonitor, servers, network, ssh, research, aiUsage, subscriptions, notifications, settings
+    /// In the order of the sidebar, which is also the order of ⌘1…⌘9.
+    case dashboard, research, subscriptions, aiUsage, localMonitor, servers, network, ssh, notifications, settings
 
     public var id: String { rawValue }
 

@@ -47,7 +47,7 @@ struct NotificationsView: View {
                         VStack(spacing: 0) {
                             ForEach(events) { e in
                                 EventListRow(event: e)
-                                if e.id != events.last?.id { Divider().padding(.leading, 52) }
+                                if e.id != events.last?.id { Divider().padding(.leading, 49) }
                             }
                         }
                     }
@@ -95,7 +95,6 @@ struct NotificationsView: View {
         }
         .padding(NX.Space.m)
         .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous).strokeBorder(NX.hairline))
     }
 
     private func statusDetail(_ p: NotificationPreferences) -> String {
@@ -122,7 +121,7 @@ struct EventListRow: View {
         switch event.category {
         case .serverOffline, .serverRecovered, .gpuIdle, .gpuMemory: .servers
         case .networkCheck, .baselineChange: .network
-        case .taskCompleted, .taskFailed: .research
+        case .taskCompleted, .taskFailed, .researchDue: .research
         case .subscriptionDue: .subscriptions
         case .localResource: .localMonitor
         case .system: .settings
@@ -133,12 +132,12 @@ struct EventListRow: View {
         let store = container.workspace.events
         HStack(alignment: .top, spacing: 10) {
             Circle().fill(event.isRead ? Color.clear : NX.accent).frame(width: 7, height: 7).padding(.top, 10)
-            IconTile(symbol: event.category.symbol, color: Tone(event.severity).color, size: 30)
+            Image(systemName: event.category.symbol).font(.system(size: 14)).foregroundStyle(event.severity == .info ? NX.textSecondary : Tone(event.severity).color).frame(width: 24, height: 20)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(event.displayTitle).font(NX.Font.bodyMedium).fontWeight(event.isRead ? .regular : .semibold)
-                    StatusPill(tone: Tone(event.severity), text: event.severity.title, compact: true)
-                    if event.simulated { SimulatedBadge(compact: true) }
+                    if event.severity > .info { StatusPill(tone: Tone(event.severity), text: event.severity.title, compact: true) }
+                    if event.simulated { SimulatedBadge() }
                 }
                 Text(event.displayMessage).font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)
                 Text("\(event.category.title) · \(NXFormat.time(event.date))").font(NX.Font.caption).foregroundStyle(NX.textTertiary)

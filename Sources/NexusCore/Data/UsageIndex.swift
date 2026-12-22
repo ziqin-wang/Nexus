@@ -11,6 +11,8 @@ public struct UsageBucket: Sendable, Identifiable {
     "\(day.timeIntervalSince1970)/\(source.rawValue)/\(model)/\(origin.rawValue)"
   }
   public var requests = 0, priced = 0, counted = 0
+  /// Priced after the closest known model (part of `priced`).
+  public var estimated = 0
   /// Captured live (see `UsageEvent.realtime`) and high-confidence (`UsageEvent.reliable`) events.
   public var live = 0, complete = 0
   public var input: Int? = 0, output: Int? = 0, cached: Int? = 0, writes: Int? = 0,
@@ -21,7 +23,7 @@ public struct UsageBucket: Sendable, Identifiable {
   public var cost: Decimal = 0
   /// Events whose delta cannot be trusted: listed in `requests`, kept out of token sums and cost.
   public var doubtful = 0, doubtfulTokens = 0
-  mutating func add(_ e: UsageEvent, registry: PriceRegistry) {
+  mutating func add(_ e: UsageEvent, prices: PriceBook) {
     func sum(_ a: Int?, _ b: Int?) -> Int? {
       guard let a, let b else { return nil }
       return a + b
@@ -45,9 +47,10 @@ public struct UsageBucket: Sendable, Identifiable {
     writes = sum(writes, c.write)
     reasoning = sum(reasoning, c.reasoning)
     fresh = sum(fresh, e.freshInput)
-    if let amount = registry.cost(e) {
+    if let amount = prices.cost(e) {
       cost += amount
       priced += 1
+      if prices.isEstimated(e) { estimated += 1 }
     }
   }
 }
@@ -68,6 +71,8 @@ public struct UsageDetail: Identifiable, Sendable {
   public var writes: Int?
   /// API-equivalent cost; nil when the event cannot be priced.
   public var cost: Decimal?
+  /// The cost follows the closest known model.
+  public var estimated = false
   /// Listed but kept out of totals and cost (see `UsageBucket.doubtful`).
   public var uncertain = false
   /// Input that is not a cache read: new input plus cache writes plus output.
@@ -89,19 +94,40 @@ public struct SourceCoverage: Sendable {
   /// Launch labels that map to no known origin, with event counts. "—" means the label was missing.
   public internal(set) var unknownLabels = [String: Int]()
 }
+/// One model seen in the logs and the price in use for it, nil when none is known.
+public struct UsageModelPrice: Identifiable, Sendable {
+  public let source: LocalSource
+  public let model: String
+  public let requests: Int
+  public let price: ModelPrice?
+  public var id: String { source.rawValue + "/" + model }
+}
 public struct UsageSnapshot: Sendable {
   public var coverage: [LocalSource: SourceCoverage] = [:]
   public var recent: [UsageDetail] = []
-  fileprivate var missingModels = Set<String>()
   fileprivate var seenFiles = Set<String>()
   fileprivate var errorsByFile = [String: Int]()
   public var buckets: [UsageBucket] = []
   /// Per-hour buckets for events since the start of yesterday (as of the last scan).
   public var hourly: [UsageBucket] = []
-  public var files = 0, errors = 0, unreadable = 0, unknown = 0
+  public var files = 0, errors = 0, unreadable = 0
   public var scanned: Date?
+  /// Identifies the prices behind every cost in this snapshot.
   public var version = ""
+  /// When the public price list was last downloaded.
+  public var pricesUpdated: Date?
+  public var hasImportedPrices = false
+  /// Every model in the index with its price, most requests first.
+  public var prices: [UsageModelPrice] = []
+  /// Models without a price of their own: estimated, or not priced at all.
+  public var modelsWithoutPrice: [UsageModelPrice] { prices.filter { $0.price == nil || $0.price?.origin == .estimated } }
   public var bytesRead = 0
+}
+
+/// Price files in the usage folder. The name of the imported table predates the others.
+enum PriceFile {
+  static let imported = "prices.json", online = "prices-online.json", custom = "prices-custom.json"
+  static let updates = "price-updates.json"
 }
 
 public actor UsageIndex {
@@ -149,17 +175,7 @@ public actor UsageIndex {
     rebuild: Bool, priceFile: URL?, changed: Set<URL>?, prior: UsageSnapshot?
   ) throws -> UsageSnapshot {
     try DataDirectory.ensureDirectory(files.directory)
-    let prices: PriceRegistry
-    let local = files.url("prices.json")
-    if let url = priceFile ?? (FileManager.default.fileExists(atPath: local.path) ? local : nil) {
-      guard url.isFileURL,
-        (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) < 2_000_000
-      else { throw UsageFailure.invalidPrices }
-      prices = try PriceRegistry.decode(Data(contentsOf: url))
-      if priceFile != nil { try files.write(try JSONEncoder().encode(prices), "prices.json") }
-    } else {
-      prices = try .bundled()
-    }
+    let prices = try loadPrices(importing: priceFile)
     let url = files.url("usage.sqlite")
     let db = try SQLiteConnection(path: url.path)
     DataDirectory.restrictFile(url)
@@ -384,7 +400,6 @@ public actor UsageIndex {
       snapshot.buckets.removeAll()
       snapshot.hourly.removeAll()
       snapshot.recent.removeAll()
-      snapshot.missingModels.removeAll()
       snapshot.coverage = snapshot.coverage.mapValues { old in
         var empty = SourceCoverage()
         empty.files = old.files
@@ -397,16 +412,14 @@ public actor UsageIndex {
     var hours = Dictionary(
       uniqueKeysWithValues: snapshot.hourly.filter { $0.day >= hourlyStart }.map { ($0.id, $0) })
     func record(_ id: String, _ e: UsageEvent) {
-      let known = prices.entries.contains { $0.model == e.model && $0.provider == e.source }
-      if !known { snapshot.missingModels.insert(e.model) }
       let bucket = UsageBucket(
         day: calendar.startOfDay(for: e.date), source: e.source, model: e.model,
         origin: e.origin ?? .unknown)
-      groups[bucket.id, default: bucket].add(e, registry: prices)
+      groups[bucket.id, default: bucket].add(e, prices: prices)
       if e.date >= hourlyStart, let hour = calendar.dateInterval(of: .hour, for: e.date)?.start {
         let slot = UsageBucket(
           day: hour, source: e.source, model: e.model, origin: e.origin ?? .unknown)
-        hours[slot.id, default: slot].add(e, registry: prices)
+        hours[slot.id, default: slot].add(e, prices: prices)
       }
       var coverage = snapshot.coverage[e.source] ?? SourceCoverage()
       coverage.total += 1
@@ -434,7 +447,7 @@ public actor UsageIndex {
             id: id, source: e.source, model: e.model, time: e.date, origin: e.origin ?? .unknown,
             tokens: e.counts.total, input: e.counts.input, output: e.counts.output,
             live: e.realtime == true, reliable: reliable, fresh: e.freshInput, cached: e.counts.cached,
-            writes: e.counts.write, cost: prices.cost(e), uncertain: e.uncertain))
+            writes: e.counts.write, cost: prices.cost(e), estimated: prices.isEstimated(e), uncertain: e.uncertain))
         snapshot.recent.sort { $0.time > $1.time }
         if snapshot.recent.count > 50 { snapshot.recent.removeLast() }
       }
@@ -452,9 +465,33 @@ public actor UsageIndex {
     }
     snapshot.buckets = groups.values.sorted { $0.day < $1.day }
     snapshot.hourly = hours.values.sorted { $0.day < $1.day }
-    snapshot.unknown = snapshot.missingModels.count
+    snapshot.pricesUpdated = prices.updated
+    snapshot.hasImportedPrices = prices.hasImported
+    var requests = [String: (LocalSource, String, Int)]()
+    // Placeholder names such as "<synthetic>" and "unknown" are not models anyone sells.
+    for b in snapshot.buckets where b.model != "unknown" && !b.model.hasPrefix("<") {
+      requests[b.source.rawValue + "/" + b.model, default: (b.source, b.model, 0)].2 += b.requests
+    }
+    snapshot.prices = requests.values.sorted { ($0.2, $1.1) > ($1.2, $0.1) }.map {
+      UsageModelPrice(source: $0.0, model: $0.1, requests: $0.2, price: prices.price($0.0, $0.1))
+    }
     snapshot.scanned = Date()
     return snapshot
+  }
+
+  /// The shipped table, then an imported one, the downloaded list and the user's own prices. A damaged
+  /// file is left out rather than stopping the statistics; only a bad import is reported.
+  private nonisolated func loadPrices(importing file: URL?) throws -> PriceBook {
+    if let file {
+      guard file.isFileURL, (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) < 2_000_000
+      else { throw UsageFailure.invalidPrices }
+      let table = try PriceRegistry.decode(Data(contentsOf: file))
+      try files.write(try JSONEncoder().encode(table), PriceFile.imported)
+    }
+    let imported = (try? Data(contentsOf: files.url(PriceFile.imported))).flatMap { try? PriceRegistry.decode($0) }
+    let online = try? files.load(OnlinePrices.self, PriceFile.online)
+    let custom = try? files.load([CustomPrice].self, PriceFile.custom)
+    return PriceBook(bundled: try .bundled(), imported: imported, online: online ?? nil, custom: (custom ?? nil) ?? [])
   }
 
   /// Schema 1 (1.2.1): snapshots ranked by certainty, Codex cumulative states tracked across files.

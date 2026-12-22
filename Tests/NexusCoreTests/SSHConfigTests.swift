@@ -113,7 +113,7 @@ struct ImportAndSeedTests {
     }
 
     @Test func freshSimulationHasNoInventedAIUsageOrSubscriptions() async {
-        let container = AppContainer(directory: DataDirectory(root: makeTempDirectory()), secrets: InMemorySecretStore(), inMemoryHistory: true)
+        let container = AppContainer(directory: DataDirectory(root: makeTempDirectory()), secrets: InMemorySecretStore(), inMemoryHistory: true, isolated: true)
         await container.start()
         let w = container.workspace
         #expect(w.ai.records.isEmpty && w.ai.quotas.isEmpty)
@@ -135,7 +135,7 @@ struct ImportAndSeedTests {
                                           AIUsageRecord(tool: "Mine", date: now, requests: 2, provenance: .manualEntry)]), "ai-usage.json")
         try files.write(try files.encode([SSHHost(name: "Server Alpha", host: "alpha.nexus.test", username: "researcher")]), "ssh-hosts.json")
 
-        let container = AppContainer(directory: DataDirectory(root: root), secrets: InMemorySecretStore(), inMemoryHistory: true)
+        let container = AppContainer(directory: DataDirectory(root: root), secrets: InMemorySecretStore(), inMemoryHistory: true, isolated: true)
         await container.start()
         let w = container.workspace
         #expect(w.subscriptions.subscriptions.map(\.name) == ["My Editor"])

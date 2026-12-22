@@ -28,7 +28,7 @@ public enum UsageMetric: String, CaseIterable, Sendable, Identifiable {
 
 /// Sums over a set of buckets. Token fields are nil when any contributing event lacked them.
 public struct UsageTotals: Sendable, Equatable {
-  public var requests = 0, priced = 0, doubtful = 0, doubtfulTokens = 0, counted = 0
+  public var requests = 0, priced = 0, estimated = 0, doubtful = 0, doubtfulTokens = 0, counted = 0
   public var cost: Decimal = 0
   public var fresh: Int? = 0, writes: Int? = 0, output: Int? = 0, cached: Int? = 0
 
@@ -65,6 +65,7 @@ public struct UsageTotals: Sendable, Equatable {
     }
     requests += b.requests
     priced += b.priced
+    estimated += b.estimated
     doubtful += b.doubtful
     doubtfulTokens += b.doubtfulTokens
     counted += b.counted

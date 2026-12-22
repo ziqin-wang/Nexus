@@ -6,7 +6,9 @@ struct CommandPalette: View {
     @Binding var isPresented: Bool
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
     @State private var query = ""
+    @State private var pointer: CGPoint?
     @State private var highlighted = 0
     @FocusState private var focused: Bool
 
@@ -19,21 +21,44 @@ struct CommandPalette: View {
     }
 
     private var items: [Item] {
-        var list: [Item] = AppModule.allCases.filter { container.settings.isEnabled($0) }.map { m in
+        let w = container.workspace, settings = container.settings
+        var list: [Item] = []
+        if settings.isEnabled(.research) {
+            list += [
+                Item(id: "n-todo", title: L("New to-do"), subtitle: L("Research Tasks"), symbol: "circle.badge.plus") { router.module = .research; router.research.capture = .todo },
+                Item(id: "n-exp", title: L("New experiment"), subtitle: L("Research Tasks"), symbol: "flask") { router.module = .research; router.research.capture = .experiment },
+                Item(id: "n-note", title: L("New log entry"), subtitle: L("Research Tasks"), symbol: "square.and.pencil") { router.module = .research; router.research.capture = .note },
+            ]
+        }
+        if settings.isEnabled(.subscriptions) {
+            list.append(Item(id: "n-sub", title: L("Add subscription"), subtitle: L("Subscriptions"), symbol: "creditcard") { router.module = .subscriptions; router.subscriptions.adding = true })
+        }
+        list += AppModule.allCases.filter { settings.isEnabled($0) }.map { m in
             Item(id: "m-\(m.rawValue)", title: m.title, subtitle: L("Go to module"), symbol: m.symbol) { router.open(m) }
         }
-        let w = container.workspace
+        if settings.isEnabled(.research) {
+            list += w.research.projects.map { p in
+                Item(id: "p-\(p.id)", title: p.name, subtitle: L("Project · %@", p.stage.title), symbol: "folder") { router.openProject(p.id) }
+            }
+            list += w.research.tasks.map { t in
+                Item(id: "t-\(t.id)", title: t.name, subtitle: L("Experiment · %@ · %@", t.project, t.status.title), symbol: "flask") { router.openTask(t, in: w.research) }
+            }
+            list.append(Item(id: "a-report", title: L("Copy this week's research report"), subtitle: L("Action"), symbol: "doc.on.doc") {
+                Pasteboard.copy(w.research.report())
+                toasts.show(L("Report copied as Markdown"))
+            })
+        }
+        if settings.isEnabled(.subscriptions) {
+            list += w.subscriptions.subscriptions.map { s in
+                Item(id: "u-\(s.id)", title: s.name, subtitle: L("Subscription · %@", s.status(now: .now).title), symbol: "creditcard") { router.openSubscription(s.id) }
+            }
+        }
         list += w.servers.servers.map { s in
             Item(id: "s-\(s.id)", title: s.name, subtitle: L("Server · %@", s.tags.joined(separator: ", ")), symbol: "server.rack") { router.openServer(s.id) }
         }
         list += w.ssh.hosts.map { h in
             Item(id: "h-\(h.id)", title: h.name, subtitle: L("SSH host · %@", h.group), symbol: "terminal") {
                 router.selectedHost = h.id; router.open(.ssh)
-            }
-        }
-        list += w.research.tasks.map { t in
-            Item(id: "t-\(t.id)", title: t.name, subtitle: L("Experiment · %@ · %@", t.project, t.status.title), symbol: "flask") {
-                router.selectedTask = t.id; router.open(.research)
             }
         }
         list += [
@@ -51,61 +76,83 @@ struct CommandPalette: View {
         return list
     }
 
+    /// Names that start with the text come first; if nothing fits, the text itself becomes a to-do.
     private var filtered: [Item] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return Array(items.prefix(12)) }
-        return items.filter { $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) }.prefix(14).map { $0 }
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        let all = items
+        guard !typed.isEmpty else { return Array(all.prefix(14)) }
+        let starts = all.filter { $0.title.range(of: typed, options: [.caseInsensitive, .anchored]) != nil }
+        let contains = all.filter { i in !starts.contains { $0.id == i.id } && (i.title.localizedCaseInsensitiveContains(typed) || i.subtitle.localizedCaseInsensitiveContains(typed)) }
+        var out = Array((starts + contains).prefix(12))
+        if container.settings.isEnabled(.research) {
+            out.append(Item(id: "c-todo", title: L("Add to-do “%@”", typed), subtitle: L("Research Tasks"), symbol: "circle.badge.plus") {
+                router.module = .research
+                router.research.captureText = typed
+                router.research.capture = .todo
+            })
+        }
+        return out
     }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.18).ignoresSafeArea().onTapGesture { isPresented = false }
+            Color.black.opacity(0.12).ignoresSafeArea().onTapGesture { isPresented = false }
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(NX.textSecondary)
-                    TextField(L("Search modules, servers, hosts, nodes, experiments…"), text: $query)
+                    TextField(L("Search, or type what to do…"), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 15))
                         .focused($focused)
                         .onSubmit { run(highlighted) }
-                    Text(L("esc")).font(NX.Font.micro).foregroundStyle(NX.textTertiary)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(NX.hairlineStrong))
                 }
                 .padding(14)
                 Divider()
-                ScrollView {
+                ScrollViewReader { proxy in ScrollView {
                     VStack(spacing: 2) {
                         let list = filtered
                         if list.isEmpty {
                             Text(L("No matches")).font(NX.Font.callout).foregroundStyle(NX.textSecondary).padding(20)
                         }
                         ForEach(Array(list.enumerated()), id: \.element.id) { idx, item in
-                            HStack(spacing: 10) {
-                                Image(systemName: item.symbol).frame(width: 20).foregroundStyle(idx == highlighted ? NX.accent : NX.textSecondary)
-                                Text(item.title).font(NX.Font.body)
-                                Spacer()
-                                Text(item.subtitle).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+                            Button { run(idx) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: item.symbol).frame(width: 20).foregroundStyle(idx == highlighted ? NX.accent : NX.textSecondary)
+                                    Text(item.title).font(NX.Font.body)
+                                    Spacer()
+                                    Text(item.subtitle).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(idx == highlighted ? NX.selection : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(idx == highlighted ? NX.selection : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .contentShape(Rectangle())
-                            .onTapGesture { run(idx) }
-                            .onHover { if $0 { highlighted = idx } }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .onContinuousHover(coordinateSpace: .global) { phase in
+                                // Only a pointer that moves picks a row; one the list opened or scrolled under does not.
+                                guard case .active(let at) = phase else { return }
+                                if let last = pointer, last != at { highlighted = idx }
+                                pointer = at
+                            }
+                            .id(idx)
+                            .accessibilityAddTraits(idx == highlighted ? .isSelected : [])
                         }
                     }
                     .padding(6)
                 }
-                .frame(maxHeight: 360)
+                .onChange(of: highlighted) { _, now in proxy.scrollTo(now) } }
+                .frame(maxHeight: 380)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 600)
+            .frame(width: 560)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NX.hairlineStrong))
             .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
             .padding(.top, 90)
         }
-        .onAppear { focused = true; highlighted = 0 }
+        .takesFocus($focused)
+        .onAppear { highlighted = 0 }
         .onChange(of: query) { highlighted = 0 }
         .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(0, filtered.count - 1)); return .handled }
         .onKeyPress(.upArrow) { highlighted = max(0, highlighted - 1); return .handled }

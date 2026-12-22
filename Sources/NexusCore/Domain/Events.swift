@@ -12,6 +12,7 @@ public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Id
     case baselineChange
     case taskCompleted
     case taskFailed
+    case researchDue
     case subscriptionDue
     case localResource
     case system
@@ -28,6 +29,7 @@ public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Id
         case .baselineChange: L("Baseline change")
         case .taskCompleted: L("Task completed")
         case .taskFailed: L("Task failed")
+        case .researchDue: L("Milestone due")
         case .subscriptionDue: L("Subscription due")
         case .localResource: L("Local resources")
         case .system: L("System")
@@ -44,6 +46,7 @@ public enum EventCategory: String, Codable, Sendable, CaseIterable, Hashable, Id
         case .baselineChange: "arrow.triangle.branch"
         case .taskCompleted: "flag.checkered"
         case .taskFailed: "exclamationmark.octagon"
+        case .researchDue: "flag"
         case .subscriptionDue: "creditcard"
         case .localResource: "cpu"
         case .system: "gearshape"

@@ -46,6 +46,11 @@ public enum NXFormat {
         return f.formatted(.percent.precision(.fractionLength(digits)).locale(locale))
     }
 
+    /// "+3.2%" / "−1.4%": a change relative to something.
+    public static func signedPercent(_ fraction: Double, digits: Int = 1) -> String {
+        fraction.formatted(.percent.precision(.fractionLength(0...digits)).sign(strategy: .always(includingZero: false)).locale(locale))
+    }
+
     public static func number(_ value: Double?, digits: Int = 1) -> String {
         guard let v = value, v.isFinite else { return "—" }
         return v.formatted(.number.precision(.fractionLength(0...digits)).locale(locale))
@@ -101,6 +106,23 @@ public enum NXFormat {
         date.formatted(Date.FormatStyle(locale: locale).month(.abbreviated).day())
     }
 
+    /// A coming date the way one would say it: "Today", "Tomorrow", "Friday", "Jan 28", or how late it is.
+    public static func due(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        switch days {
+        case ..<(-1): return L("%@ days late", -days)
+        case -1: return L("Yesterday")
+        case 0: return L("Today")
+        case 1: return L("Tomorrow")
+        case 2...6: return date.formatted(Date.FormatStyle(locale: locale).weekday(.wide))
+        default: return days < 300 ? day(date) : fullDay(date)
+        }
+    }
+
+    public static func fullDay(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(locale: locale).year().month(.abbreviated).day())
+    }
+
     public static func longDay(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(locale: locale).weekday(.wide).month(.wide).day())
     }
@@ -109,9 +131,9 @@ public enum NXFormat {
         date.formatted(Date.FormatStyle(locale: locale).year().month(.wide))
     }
 
-    public static func currency(_ amount: Decimal?, code: String) -> String {
+    public static func currency(_ amount: Decimal?, code: String, digits: Int = 2) -> String {
         guard let amount else { return "—" }
-        return amount.formatted(.currency(code: code).precision(.fractionLength(2)).locale(locale))
+        return amount.formatted(.currency(code: code).precision(.fractionLength(digits)).locale(locale))
     }
 
     public static func temperature(_ celsius: Double?) -> String {

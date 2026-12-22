@@ -17,9 +17,12 @@ Presentation (NexusApp)   DesignSystem · Features/* · Shell · MenuBar · App
         │  观察 @Observable Store，调用 Store 方法
 Stores (NexusCore)        AppContainer · Workspace · *Store（@MainActor @Observable）
         │
-Services                  LiveAccessGate · RepeatingTask · RefreshPolicy · NotificationDispatcher · TerminalLauncher
+Services                  LiveAccessGate · RepeatingTask · RefreshPolicy · NotificationDispatcher · TerminalLauncher · PriceDownload
 Providers                 LocalMetricsProvider · ServerMetricsProvider · NetworkObservationSource（System / Simulated）
 Logic                     LinuxParsers · RemoteQuery · SubscriptionMath · AIUsageMath · ConfigBundle
+                          PriceRegistry · PriceFeed · PriceBook（内置、公开价目表、自填与估算的合并，见 PRICING_SOURCES.md）
+                          NaturalDate · ResearchCapture · SubscriptionCapture（一句话录入）
+                          ResearchInsight（实验对比、议程、报告）· SubscriptionExport（CSV、日历）
                           NetworkEpisodes · NetworkRange（网络历史的规则与区间，见 NETWORK.md）
 Data                      DataDirectory · JSONFileStore · DocumentWriter · HistoryStore(SQLite) · SecretStore
 Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Localization · Validation · Formatting
@@ -41,6 +44,9 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 `Workspace` 按模式整体创建：`Simulation/` 或 `Live/` 目录，各自的 `history.sqlite`、事件库、服务器/SSH/订阅/AI/科研数据；正式工作区另有 `network-history/`（每分钟网络摘要，保留 8 天）。
 - 模拟工作区首次创建时写入 `SeedData`（虚构数据，主机均为 `.test` 保留域名或 RFC 5737/3849 文档地址）。
 - 正式运行工作区初始为空。
+- 科研数据分两个文件：`research.json`（实验，格式与旧版兼容）和 `research-projects.json`（项目）。实验按项目名关联；没有对应项目的旧实验在加载时自动得到同名项目。
+- 新增字段都是可选值，旧文件无需迁移即可读取。列表文件无法解析时保留一份 `*.unreadable-*.json`，科研和订阅页显示其位置。
+- `--isolated`（或包标识以 `.dev` 结尾）启动隔离实例：本机指标改用 `SimulatedLocalMetrics`，不创建钥匙串、系统通知和终端启动器，不使用默认数据目录，也不能切换到正式模式。
 - 切换模式会停止旧工作区的全部采集、刷新落盘、再加载新工作区——模拟数据与真实配置不可能混在一起。
 
 ## 4. 采集与调度

@@ -1,10 +1,23 @@
 # API 等价计价
 
-2026-12-19 核对 [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing) 与 [Claude Platform Pricing](https://platform.claude.com/docs/en/about-claude/pricing)。价格快照为 `2026.12.19-standard`，详见 [Prices.json](Sources/NexusCore/Prices.json)。仅用开发期公开文档，运行时不查价。
+2026-12-22 核对 [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing) 与 [Claude Platform Pricing](https://platform.claude.com/docs/en/about-claude/pricing)。价格快照为 `2026.12.22-standard`，详见 [Prices.json](Sources/NexusCore/Prices.json)。
+## 新模型的价格从哪里来
+
+厂商发布新模型后不需要更新 NEXUS。每个模型按下面的顺序取第一个可用的价格：
+
+1. 用户自己填写的价格（价格页点击任意模型即可修改）。
+2. 导入的价格表、自动下载的公开价目表、随应用附带的官方价格，三者中核对日期最新的一份。
+3. 同一系列最接近版本的价格，作为估算。金额前标“≈”，并注明按哪个模型估算。
+
+三者都没有时不计入费用，并明确标出。
+
+“自动获取最新价格”默认关闭，开启后每天下载一次 [LiteLLM 公开价目表](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)，失败时改用 [models.dev](https://models.dev)。日志里第一次出现某个模型时立即下载（两次至少间隔 10 分钟）；仍有模型没有价格时每 6 小时再试一次。公开价目表由社区维护，可能晚于官方页面或有误，需要精确时请以官方页面为准并自行填写。价格变化后，过去的用量也按新价格重新估算。
+
+## 计价规则
 
 按 USD / 百万文本 Token 计价。每条记录包含来源工具、模型 ID、名称、标准价、可选长上下文价、缓存读写、来源链接、核实日期和条件。effective 是该快照在 NEXUS 中开始适用的日期，并非厂商历史调价日期。全期间按当前快照重估，不能用来核对历史账单。仅计标准全球档，不含加速、区域、工具、批处理、税费或订阅折扣。
 
 * Codex 只按精确模型 ID 匹配。含缓存的输入超过 272000 时整次使用长价。普通输入从原始输入扣除缓存读写。推理已在输出内。显式写入为正且无法判断 30 分钟或 12 小时档位时整条成本未知。
 * Claude 的原始输入不含缓存。按普通输入、输出、缓存读取、5 分钟与 1 小时写入分别乘价。Haiku 5.5 含缓存输入超过 100000 时使用长价。缓存明细和写入总额不一致时不计价。
 * 成本为 Decimal 各项乘积之和除以一百万。字段缺失、上下文档位无法判断、累计计数异常或未知价格时不计入已知小计。部分覆盖显示“部分”和已计价条数。金额显示最多六位小数。
-* 用内置 JSON 为模板，在 AI 用量 → 管理索引 → 导入价格表选择新文件。必须提供完整快照，单位保持 USD/MTok，每个来源与模型组合唯一。来源字段用作说明，不执行下载。导入表由用户维护，应用仅校验结构和金额，不验证发布者。可重新导入内置表恢复。
+* 也可以在 AI 用量 → 价格 → 导入价格表选择文件，以内置 JSON 为模板，单位保持 USD/MTok，每个来源与模型组合唯一。来源字段仅作说明，应用只校验结构和金额，不验证发布者。“移除导入的价格表”可恢复。

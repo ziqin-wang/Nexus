@@ -25,34 +25,46 @@ extension Color {
 /// NEXUS design tokens. See DESIGN_SYSTEM.md.
 enum NX {
     // MARK: Surfaces
-    static let canvas = Color.dynamic(light: 0xF6F6F8, dark: 0x131315)
-    static let surface = Color.dynamic(light: 0xFFFFFF, dark: 0x1C1C1F)
-    static let surfaceRaised = Color.dynamic(light: 0xFBFBFC, dark: 0x232327)
-    static let sunken = Color.dynamic(light: 0xEFEFF2, dark: 0x111113)
-    static let track = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.08)
-    static let hairline = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.08)
-    static let hairlineStrong = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
-    static let hover = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.04, darkAlpha: 0.05)
-    static let selection = Color.dynamic(light: 0x5468FF, dark: 0x8291FF, lightAlpha: 0.12, darkAlpha: 0.18)
+    /// The page itself. Content sits directly on it; a panel is used only to hold something together.
+    static let canvas = Color.dynamic(light: 0xFFFFFF, dark: 0x18181B)
+    /// A panel: one quiet step away from the page, without border or shadow.
+    static let surface = Color.dynamic(light: 0xF6F6F7, dark: 0x212125)
+    /// A control or a card lying on a panel.
+    static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x2B2B30)
+    static let track = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.10)
+    static let hairline = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.08, darkAlpha: 0.09)
+    static let hairlineStrong = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.15, darkAlpha: 0.17)
+    static let hover = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.04, darkAlpha: 0.055)
+    static let selection = Color.dynamic(light: 0x3D52D5, dark: 0x8FA0FF, lightAlpha: 0.09, darkAlpha: 0.17)
 
-    // MARK: Text
+    // MARK: Ink
     static let textPrimary = Color.primary
-    static let textSecondary = Color.secondary
-    static let textTertiary = Color(nsColor: .tertiaryLabelColor)
+    static let textSecondary = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.58, darkAlpha: 0.62)
+    static let textTertiary = Color.dynamic(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.42, darkAlpha: 0.42)
 
-    // MARK: Brand
-    static let accent = Color.dynamic(light: 0x4F5FF0, dark: 0x8291FF)
-    static let accentSoft = Color.dynamic(light: 0x4F5FF0, dark: 0x8291FF, lightAlpha: 0.10, darkAlpha: 0.16)
-    static let brandInk = Color(hex: 0x0E1020)
+    // MARK: Accent (the one colour that means "act here" or "selected")
+    static let accent = Color.dynamic(light: 0x3D52D5, dark: 0x8FA0FF)
+    /// Text on a filled accent shape.
+    static let onAccent = Color.dynamic(light: 0xFFFFFF, dark: 0x15161C)
+
+    // MARK: Data (every quantity without an identity or status of its own: meters, rings, bars, lines)
+    /// One hue next to the brand's, so a chart never reads as a stray white or black line.
+    static let data = Color.dynamic(light: 0x5B6EE1, dark: 0x7D8FF2)
+    /// The second line where two share a chart (read and write, processor and memory).
+    static let dataSecond = Color.dynamic(light: 0x00B894, dark: 0x00A888)
+    /// The same quantity when it is expected rather than measured.
+    static let dataSoft = Color.dynamic(light: 0xC6CDF6, dark: 0x3F4879)
 
     // MARK: Status (fixed across modes; always paired with an icon and a label)
     static let good = Color(hex: 0x0AAC23)
     static let warning = Color.dynamic(light: 0xE59A00, dark: 0xFBB315)
     static let serious = Color(hex: 0xF18A59)
     static let critical = Color(hex: 0xDC3C3D)
+    /// `good` dark enough for small text.
+    static let goodText = Color.dynamic(light: 0x0B7D22, dark: 0x45CC5E)
     static let unknown = Color.dynamic(light: 0x8E8E96, dark: 0x8A8A93)
     static let paused = Color.dynamic(light: 0x7C819A, dark: 0x9095AE)
-    static let simulated = Color.dynamic(light: 0x8A55E6, dark: 0xB08CFA)
+    static let simulated = Color.dynamic(light: 0x7A5AC8, dark: 0xB08CFA)
 
     // MARK: Categorical series (validated order; assign by entity, never by rank)
     static let series: [Color] = [
@@ -109,13 +121,14 @@ enum NX {
         static let callout = SwiftUI.Font.system(size: 12)
         static let caption = SwiftUI.Font.system(size: 11)
         static let captionMedium = SwiftUI.Font.system(size: 11, weight: .medium)
-        static let micro = SwiftUI.Font.system(size: 10, weight: .semibold)
+        static let micro = SwiftUI.Font.system(size: 10, weight: .medium)
         static let mono = SwiftUI.Font.system(size: 12, design: .monospaced)
         static let monoSmall = SwiftUI.Font.system(size: 11, design: .monospaced)
-        static let metricXL = SwiftUI.Font.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit()
-        static let metricL = SwiftUI.Font.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit()
-        static let metricM = SwiftUI.Font.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit()
-        static let metricS = SwiftUI.Font.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit()
+        /// Figures: the text face at medium weight, digits of equal width so changing values stay put.
+        static let hero = SwiftUI.Font.system(size: 40, weight: .medium).monospacedDigit()
+        static let metricL = SwiftUI.Font.system(size: 26, weight: .medium).monospacedDigit()
+        static let metricM = SwiftUI.Font.system(size: 19, weight: .medium).monospacedDigit()
+        static let metricS = SwiftUI.Font.system(size: 14, weight: .medium).monospacedDigit()
     }
 }
 
@@ -143,7 +156,7 @@ enum Tone: Equatable {
         case .serious: "exclamationmark.circle.fill"
         case .critical: "xmark.octagon.fill"
         case .info: "info.circle.fill"
-        case .neutral: "questionmark.circle"
+        case .neutral: "circle.dotted"
         case .paused: "pause.circle.fill"
         case .simulated: "theatermasks.fill"
         }
@@ -157,12 +170,10 @@ enum Tone: Equatable {
         }
     }
 
-    /// Utilisation tone for 0…1 load values.
-    static func load(_ fraction: Double?, warn: Double = 0.8, crit: Double = 0.95) -> Tone {
-        guard let f = fraction else { return .neutral }
-        if f >= crit { return .critical }
-        if f >= warn { return .warning }
-        return .good
+    /// Colour of a load meter: the data hue until the value deserves attention.
+    static func load(_ fraction: Double?, warn: Double = 0.8, crit: Double = 0.95) -> Color {
+        guard let f = fraction, f >= warn else { return NX.data }
+        return f >= crit ? NX.critical : NX.warning
     }
 }
 

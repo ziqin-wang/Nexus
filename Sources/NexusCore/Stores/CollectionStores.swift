@@ -8,15 +8,35 @@ struct ListDocument<Element: Codable & Sendable> {
     let files: JSONFileStore
     let writer: DocumentWriter
 
-    func load(seed: [Element]?) -> [Element] {
+    var exists: Bool { FileManager.default.fileExists(atPath: files.url(name).path) }
+
+    func load(seed: [Element]?) -> [Element] { read(seed: seed).list }
+
+    /// `unreadable` is where the file was kept when it could not be read. The page says so: an
+    /// empty list alone would look as if everything had been lost.
+    func read(seed: [Element]?) -> (list: [Element], unreadable: URL?) {
         do {
-            if let stored = try files.load([Element].self, name) { return stored }
+            if let stored = try files.load([Element].self, name) { return (stored, nil) }
         } catch {
-            NXLog.storage.error("Document unreadable; starting empty")
-            return []
+            NXLog.storage.error("Document unreadable; kept a copy and starting empty")
+            return ([], keepCopy())
         }
-        if let seed { save(seed); return seed }
-        return []
+        if let seed { save(seed); return (seed, nil) }
+        return ([], nil)
+    }
+
+    /// Keeps the file: the next save would otherwise overwrite data that may be recoverable.
+    /// Starting again without a save finds the copy already there and does not pile up more.
+    private func keepCopy() -> URL? {
+        let fm = FileManager.default
+        let original = files.url(name)
+        let prefix = "\((name as NSString).deletingPathExtension).unreadable-"
+        let kept = (try? fm.contentsOfDirectory(at: files.directory, includingPropertiesForKeys: nil))?.first {
+            $0.lastPathComponent.hasPrefix(prefix) && fm.contentsEqual(atPath: $0.path, andPath: original.path)
+        }
+        if let kept { return kept }
+        let copy = files.url("\(prefix)\(Int(Date().timeIntervalSince1970)).json")
+        do { try fm.copyItem(at: original, to: copy); return copy } catch { return original }
     }
 
     func save(_ list: [Element]) {
@@ -125,96 +145,6 @@ public final class SSHStore {
     }
 }
 
-// MARK: - Subscriptions
-
-@MainActor
-@Observable
-public final class SubscriptionStore {
-    public private(set) var subscriptions: [Subscription] = []
-    @ObservationIgnored private let doc: ListDocument<Subscription>
-    @ObservationIgnored private let clock: NexusClock
-    @ObservationIgnored private let post: @MainActor (EventDraft) -> Void
-
-    public init(files: JSONFileStore, writer: DocumentWriter, clock: NexusClock = SystemClock(), post: @escaping @MainActor (EventDraft) -> Void) {
-        doc = ListDocument(name: "subscriptions.json", files: files, writer: writer)
-        self.clock = clock
-        self.post = post
-    }
-
-    public func load(seed: [Subscription]?) { subscriptions = doc.load(seed: seed) }
-
-    public func upsert(_ s: Subscription) throws {
-        var valid = try s.validated()
-        if let i = subscriptions.firstIndex(where: { $0.id == valid.id }) {
-            let old = subscriptions[i]
-            if old.currency != valid.currency {
-                valid.priceHistory = old.priceHistory.map { point in
-                    var copy = point
-                    copy.currency = point.currency ?? old.currency
-                    return copy
-                } + [PricePoint(date: clock.now, amount: valid.price)]
-            } else if old.price != valid.price {
-                valid.priceHistory = old.priceHistory + [PricePoint(date: clock.now, amount: valid.price)]
-            }
-            subscriptions[i] = valid
-        } else {
-            if valid.priceHistory.count <= 1 { valid.priceHistory = [PricePoint(date: valid.startDate, amount: valid.price)] }
-            subscriptions.append(valid)
-        }
-        doc.save(subscriptions)
-    }
-
-    public func delete(_ id: UUID) {
-        subscriptions.removeAll { $0.id == id }
-        doc.save(subscriptions)
-    }
-
-    public func replaceAll(_ list: [Subscription]) {
-        subscriptions = list
-        doc.save(subscriptions)
-    }
-
-    /// Removes subscriptions whose signature is in `signatures` (used to drop old demo data).
-    public func removeMatching(_ signatures: Set<String>, signature: (Subscription) -> String) {
-        let before = subscriptions.count
-        subscriptions.removeAll { signatures.contains(signature($0)) }
-        if subscriptions.count != before { doc.save(subscriptions) }
-    }
-
-    public var categories: [String] { Array(Set(subscriptions.map(\.category))).sorted() }
-
-    public func upcoming(days: Int) -> [SubscriptionMath.Upcoming] {
-        SubscriptionMath.upcoming(subscriptions, within: days, now: clock.now)
-    }
-
-    public func totals() -> [CurrencyTotals] { SubscriptionMath.totalsByCurrency(subscriptions, now: clock.now) }
-
-    /// Posts renewal reminders whose lead time has been reached. Deduplicated per renewal date.
-    public func checkReminders() {
-        let now = clock.now
-        for u in SubscriptionMath.upcoming(subscriptions, within: 60, now: now) {
-            let s = u.subscription
-            guard let lead = s.reminderDays.sorted().first(where: { u.daysAway <= $0 }) else { continue }
-            let title: LocalizedText
-            switch (s.autoRenew, u.daysAway) {
-            case (true, 0): title = LocalizedText("%@ renews today", raw: s.name)
-            case (true, 1): title = LocalizedText("%@ renews tomorrow", raw: s.name)
-            case (true, _): title = LocalizedText("%@ renews in %@ days", raw: s.name, "\(u.daysAway)")
-            case (false, 0): title = LocalizedText("%@ expires today", raw: s.name)
-            case (false, 1): title = LocalizedText("%@ expires tomorrow", raw: s.name)
-            case (false, _): title = LocalizedText("%@ expires in %@ days", raw: s.name, "\(u.daysAway)")
-            }
-            var args: [LocalizedText.Arg] = [.raw(NXFormat.currency(s.price, code: s.currency)), .nested(LocalizedText(s.cycle.englishTitle))]
-            args.append(.raw(s.paymentNote.isEmpty ? "" : " · \(s.paymentNote)"))
-            post(EventDraft(category: .subscriptionDue, severity: u.daysAway <= 1 ? .warning : .info,
-                            title: title,
-                            message: LocalizedText("%@ · %@%@", args),
-                            sourceID: s.id.uuidString,
-                            dedupKey: "sub.\(s.id).\(Int(u.date.timeIntervalSince1970)).\(lead)", cooldownMinutes: 60 * 24 * 90))
-        }
-    }
-}
-
 // MARK: - AI usage
 
 @MainActor
@@ -295,111 +225,5 @@ public final class AIUsageStore {
     public func todayTokens() -> Int {
         let start = Calendar.current.startOfDay(for: clock.now)
         return records.filter { $0.date >= start }.compactMap(\.totalTokens).reduce(0, +)
-    }
-}
-
-// MARK: - Research
-
-@MainActor
-@Observable
-public final class ResearchStore {
-    public private(set) var tasks: [ResearchTask] = []
-    @ObservationIgnored private let doc: ListDocument<ResearchTask>
-    @ObservationIgnored private let clock: NexusClock
-    @ObservationIgnored private let post: @MainActor (EventDraft) -> Void
-    @ObservationIgnored public let simulated: Bool
-
-    public init(files: JSONFileStore, writer: DocumentWriter, simulated: Bool, clock: NexusClock = SystemClock(), post: @escaping @MainActor (EventDraft) -> Void) {
-        doc = ListDocument(name: "research.json", files: files, writer: writer)
-        self.simulated = simulated
-        self.clock = clock
-        self.post = post
-    }
-
-    public func load(seed: [ResearchTask]?) { tasks = doc.load(seed: seed) }
-
-    public var projects: [String] { Array(Set(tasks.map(\.project))).sorted() }
-    public var running: [ResearchTask] { tasks.filter { $0.status == .running } }
-
-    public func upsert(_ task: ResearchTask) throws {
-        var valid = try task.validated()
-        if let i = tasks.firstIndex(where: { $0.id == valid.id }) {
-            let old = tasks[i]
-            if old.status != valid.status { valid = applyTransition(from: old.status, to: valid) }
-            tasks[i] = valid
-        } else {
-            tasks.append(valid)
-        }
-        doc.save(tasks)
-    }
-
-    public func setStatus(_ id: UUID, _ status: ResearchStatus) {
-        guard let i = tasks.firstIndex(where: { $0.id == id }), tasks[i].status != status else { return }
-        var t = tasks[i]
-        let old = t.status
-        t.status = status
-        tasks[i] = applyTransition(from: old, to: t)
-        doc.save(tasks)
-    }
-
-    /// Fills timestamps and posts completion/failure events for a status change.
-    private func applyTransition(from old: ResearchStatus, to task: ResearchTask) -> ResearchTask {
-        var t = task
-        let now = clock.now
-        if t.status == .running, t.startedAt == nil { t.startedAt = now }
-        if t.status.isFinished, t.endedAt == nil { t.endedAt = now }
-        if !t.status.isFinished { t.endedAt = nil }
-        switch t.status {
-        case .completed:
-            post(EventDraft(category: .taskCompleted, severity: .info, title: LocalizedText("%@ completed", raw: t.name),
-                            message: LocalizedText("%@ · ran %@", [.raw(t.project), .duration(t.runtime(now: now) ?? 0)]), sourceID: t.id.uuidString, dedupKey: "task.done.\(t.id)", cooldownMinutes: 1))
-        case .failed:
-            post(EventDraft(category: .taskFailed, severity: .warning, title: LocalizedText("%@ failed", raw: t.name),
-                            message: t.resultSummary.isEmpty ? LocalizedText("%@ · marked as failed", raw: t.project) : LocalizedText("%@", raw: t.resultSummary), sourceID: t.id.uuidString, dedupKey: "task.fail.\(t.id)", cooldownMinutes: 1))
-        default: break
-        }
-        return t
-    }
-
-    public func delete(_ id: UUID) {
-        tasks.removeAll { $0.id == id }
-        doc.save(tasks)
-    }
-
-    public func replaceAll(_ list: [ResearchTask]) {
-        tasks = list
-        doc.save(tasks)
-    }
-
-    /// Simulation only: running tasks complete when their expected duration elapses.
-    /// Live mode never changes task state automatically.
-    public func advanceSimulation() {
-        guard simulated else { return }
-        let now = clock.now
-        for t in tasks where t.status == .running {
-            if let expected = t.expectedDuration, let rt = t.runtime(now: now), rt >= expected {
-                var done = t
-                done.resultSummary = done.resultSummary.isEmpty ? L("Simulated run finished.") : done.resultSummary
-                if let i = tasks.firstIndex(where: { $0.id == t.id }) { tasks[i] = done }
-                setStatus(t.id, .completed)
-            }
-        }
-    }
-
-    /// Reads the tail of a local log file the user explicitly attached. Never called automatically.
-    public nonisolated static func readLogTail(path: String, maxBytes: Int = 64 * 1_024) async -> Result<String, Error> {
-        await Task.detached(priority: .userInitiated) {
-            do {
-                let valid = try InputValidator.filePath(path)
-                let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: valid))
-                defer { try? handle.close() }
-                let size = try handle.seekToEnd()
-                try handle.seek(toOffset: size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0)
-                let data = try handle.read(upToCount:maxBytes) ?? Data()
-                return .success(String(decoding: data, as: UTF8.self))
-            } catch {
-                return .failure(error)
-            }
-        }.value
     }
 }

@@ -8,19 +8,20 @@ enum ManualUsageMetric: String, CaseIterable, Identifiable {
 }
 
 enum UsageTab: String, CaseIterable, Identifiable {
-    case overview, calls, quality, manual
+    case overview, calls, prices, quality, manual
     var id: String { rawValue }
     var title: String {
         switch self {
         case .overview: L("Overview")
-        case .calls: L("Call details")
-        case .quality: L("Data quality")
-        case .manual: L("Manual records")
+        case .calls: L("Calls")
+        case .prices: L("Prices")
+        case .quality: L("Quality")
+        case .manual: L("Manual")
         }
     }
 }
 
-/// AI usage: automatic statistics from local logs in three tabs, manual records and quotas in a fourth.
+/// AI usage: automatic statistics from local logs in four tabs, manual records and quotas in a fifth.
 struct AIUsageView: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
@@ -37,30 +38,35 @@ struct AIUsageView: View {
     var body: some View {
         Page {
             if hasStatistics || usage.snapshot.scanned != nil {
-                UsageStatusBar(store: usage) { tab = .quality }
+                UsageStatusBar(store: usage, openPrices: { tab = .prices }, openQuality: { tab = .quality })
+                    .frame(maxWidth: tab == .prices || tab == .quality ? 860 : .infinity).frame(maxWidth: .infinity)
+                    .padding(.bottom, tab == .prices || tab == .quality ? NX.Space.s : 0)
             }
-            Picker(L("View"), selection: $tab) {
-                ForEach(UsageTab.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
             switch tab {
             case .overview:
                 if hasStatistics {
+                    MissingPriceNotice(store: usage) { tab = .prices }
                     UsageOverview(store: usage, range: $range, source: $source) { tab = .calls }
                 } else {
                     UsageAuthorizationCard(store: usage)
                 }
             case .calls:
                 if hasStatistics { UsageCalls(store: usage) } else { UsageAuthorizationCard(store: usage) }
+            case .prices:
+                if hasStatistics { UsagePrices(store: usage) } else { UsageAuthorizationCard(store: usage) }
             case .quality:
                 UsageQuality(store: usage)
             case .manual:
                 ManualUsageView(editingRecord: $editingRecord, editingQuota: $editingQuota, showHelp: $showHelp)
             }
         }
+        .id(tab)  // every tab starts at its top
         .navigationTitle(L("AI Usage"))
-        .navigationSubtitle("Claude Code · Codex")
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker(L("View"), selection: $tab) { ForEach(UsageTab.allCases) { Text($0.title).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden()
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
                     .help(L("Help documentation"))

@@ -26,9 +26,9 @@ struct SSHView: View {
     var body: some View {
         @Bindable var router = router
         let selected = filtered.first { $0.id == router.selectedHost } ?? filtered.first
-        HStack(spacing: 0) {
+        GeometryReader { geo in HStack(spacing: 0) {
             hostList(selected: selected?.id)
-                .frame(width: 300)
+                .frame(width: geo.size.width < 860 ? 230 : 300)
             Divider()
             Group {
                 if let h = selected {
@@ -44,7 +44,7 @@ struct SSHView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(NX.canvas)
-        }
+        } }
         .navigationTitle(L("SSH"))
         .navigationSubtitle(LP("%@ host", "%@ hosts", store.hosts.count))
         .searchable(text: $search, placement: .toolbar, prompt: L("Search hosts"))
@@ -115,8 +115,8 @@ struct SSHView: View {
     private func section(_ title: String, _ hosts: [SSHHost], selected: UUID?) -> some View {
         if !hosts.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.5).foregroundStyle(NX.textTertiary)
-                    .padding(.leading, 6).padding(.top, 6)
+                Text(title).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
+                    .padding(.leading, 8).padding(.top, 6)
                 ForEach(hosts) { h in
                     SSHHostRow(host: h, selected: h.id == selected)
                         .contentShape(Rectangle())
@@ -141,10 +141,14 @@ struct SSHView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if search.isEmpty {
-                    section(L("Favorites"), store.favorites, selected: selected)
-                    section(L("Recent"), store.recent, selected: selected)
+                    // Every host is listed once: favorites, then recent ones when the list is long, then the groups.
+                    let favorites = store.favorites
+                    let recent = store.hosts.count > 8 ? store.recent.filter { !$0.isFavorite } : []
+                    let shown = Set((favorites + recent).map(\.id))
+                    section(L("Favorites"), favorites, selected: selected)
+                    section(L("Recent"), recent, selected: selected)
                     ForEach(store.groups, id: \.self) { g in
-                        section(g, store.hosts.filter { $0.group == g }.sorted { $0.name < $1.name }, selected: selected)
+                        section(g, store.hosts.filter { $0.group == g && !shown.contains($0.id) }.sorted { $0.name < $1.name }, selected: selected)
                     }
                 } else {
                     section(L("Results"), filtered, selected: selected)
@@ -155,7 +159,7 @@ struct SSHView: View {
             }
             .padding(10)
         }
-        .background(NX.surface.opacity(0.5))
+        .background(NX.canvas)
     }
 }
 
@@ -166,7 +170,7 @@ struct SSHHostRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(symbol: "terminal", color: host.isFavorite ? NX.warning : NX.accent, size: 26)
+            Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(selected ? NX.accent : NX.textTertiary).frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(host.name).font(NX.Font.bodyMedium).lineLimit(1)
@@ -178,7 +182,7 @@ struct SSHHostRow: View {
             SSHHostStatus(host: host, compact: true)
         }
         .padding(8)
-        .background(selected ? NX.selection : .clear, in: RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous))
+        .hoverHighlight(selected: selected)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
@@ -217,10 +221,9 @@ struct SSHHostDetail: View {
         let command = (try? SSHCommandBuilder.displayCommand(for: host)) ?? L("Invalid configuration")
         Page {
             HStack(alignment: .top, spacing: NX.Space.m) {
-                IconTile(symbol: "terminal", color: NX.accent, size: 44)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text(host.name).font(NX.Font.pageTitle)
+                        Text(host.name).font(NX.Font.pageTitle).lineLimit(1).minimumScaleFactor(0.8)
                         Button { container.workspace.ssh.toggleFavorite(host.id) } label: {
                             Image(systemName: host.isFavorite ? "star.fill" : "star").foregroundStyle(host.isFavorite ? NX.warning : NX.textTertiary)
                         }
@@ -274,7 +277,7 @@ struct SSHHostDetail: View {
                         .textSelection(.enabled)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
+                        .background(NX.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                     Text(L("Every field is validated and passed as a separate argument, so host names cannot inject shell commands. The key file is only referenced, never read."))
                         .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
                 }
@@ -291,7 +294,7 @@ struct SSHHostDetail: View {
                         .textSelection(.enabled)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
+                        .background(NX.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                     Text(host.connectViaAlias == true
                          ? L("Imported from your ssh_config. “Connect in Terminal” runs ssh with this name, so your own configuration applies.")
                          : L("How this host would look in an ssh_config file. NEXUS never writes to ~/.ssh/config."))

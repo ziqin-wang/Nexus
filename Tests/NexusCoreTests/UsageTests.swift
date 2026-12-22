@@ -67,10 +67,10 @@ private final class OfflineTrap: URLProtocol, @unchecked Sendable {
       row.requests == 2 && row.input == 20 && row.output == 10 && row.reasoning == 4
         && row.cached == 12 && row.tokens == 30)
     #expect(row.cost == (Decimal(8) * 2 + Decimal(12) / 10 + Decimal(10) * 10) / 1_000_000)
-    #expect(scan.version == "2026.12.19-standard")
+    #expect(scan.version == "2026.12.22-standard")
   }
   @Test func unknownAndTiers() throws {
-    let prices = try PriceRegistry.bundled()
+    let prices = try PriceBook.bundled()
     var e = UsageEvent(
       source: .codex, model: "gpt-6.3-astra", date: .now,
       counts: try Counts([
@@ -220,7 +220,7 @@ extension UsageTests {
         "cached_input_tokens": 1, "cache_write_input_tokens": 0,
       ]))
     #expect(!bad.reliable)
-    #expect(try PriceRegistry.bundled().cost(bad) == nil)
+    #expect(try PriceBook.bundled().cost(bad) == nil)
   }
 }
 

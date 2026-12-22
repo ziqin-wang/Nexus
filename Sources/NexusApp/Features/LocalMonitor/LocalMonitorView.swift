@@ -26,15 +26,15 @@ struct LocalMonitorView: View {
                 LoadingRow(text: L("Taking the first sample…"))
             }
             overview(snap)
-            HStack(alignment: .top, spacing: NX.Space.l) {
+            CardColumns(minimum: 330) {
                 cpuCard(snap)
                 memoryCard(snap)
             }
-            HStack(alignment: .top, spacing: NX.Space.l) {
+            CardColumns(minimum: 330) {
                 diskCard(snap)
                 networkCard(snap)
             }
-            HStack(alignment: .top, spacing: NX.Space.l) {
+            CardColumns(minimum: 330) {
                 batteryCard(snap)
                 sensorsCard(snap)
             }
@@ -63,21 +63,15 @@ struct LocalMonitorView: View {
     // MARK: Overview
 
     private func overview(_ snap: LocalSnapshot?) -> some View {
-        Card {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: NX.Space.m) {
                 overviewItem(L("CPU"), snap?.cpu.value.map { NXFormat.percent($0.total) }, snap?.cpu.unavailableReason, detail: snap.map { L("%@ cores", $0.system.logicalCores) })
-                Divider().frame(height: 40)
                 overviewItem(L("Memory"), snap?.memory.value.map { NXFormat.bytes($0.used) }, snap?.memory.unavailableReason, detail: snap?.memory.value.map { L("of %@", NXFormat.bytes($0.total)) })
-                Divider().frame(height: 40)
                 overviewItem(L("Disk free"), snap?.disk.value.map { NXFormat.bytes($0.available, style: .file) }, snap?.disk.unavailableReason, detail: snap?.disk.value.map { L("%@ used", NXFormat.percent($0.usedFraction)) })
-                Divider().frame(height: 40)
                 overviewItem(L("Network ↓"), snap?.network.value.map { NXFormat.rate($0.bytesInPerSecond) }, snap?.network.unavailableReason, detail: snap?.network.value.map { "↑ \(NXFormat.rate($0.bytesOutPerSecond))" })
-                Divider().frame(height: 40)
                 overviewItem(L("Battery"), snap?.battery.value.map { NXFormat.percent($0.level) }, snap?.battery.unavailableReason, detail: snap?.battery.value?.state.title)
-                Divider().frame(height: 40)
                 overviewItem(L("Uptime"), snap?.system.uptime.map { NXFormat.duration($0) }, nil, detail: snap.map { L("Thermal: %@", $0.system.thermal.title) })
             }
-        }
+            .padding(.vertical, NX.Space.s)
     }
 
     private func overviewItem(_ label: String, _ value: String?, _ reason: UnavailableReason?, detail: String?) -> some View {
@@ -90,10 +84,9 @@ struct LocalMonitorView: View {
             } else {
                 Text("—").font(NX.Font.metricM).foregroundStyle(NX.textTertiary)
             }
-            Text(detail ?? " ").font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+            Text(detail ?? " ").font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, NX.Space.m)
         .accessibilityElement(children: .combine)
     }
 
@@ -101,14 +94,14 @@ struct LocalMonitorView: View {
 
     private func cpuCard(_ snap: LocalSnapshot?) -> some View {
         let points = series(.cpu)
-        return Card {
+        return Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("CPU"), symbol: "cpu", subtitle: coresSubtitle(snap)) {
                     if let c = snap?.cpu.value {
                         Text(L("user %@ · system %@", NXFormat.percent(c.user), NXFormat.percent(c.system))).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                     }
                 }
-                TimeSeriesChart(series: [ChartSeries(id: "cpu", name: L("CPU"), color: NX.series(0), points: points)], style: .percent, yDomain: 0...100, xDomain: xDomain, height: 160)
+                TimeSeriesChart(series: [ChartSeries(id: "cpu", name: L("CPU"), color: NX.data, points: points)], style: .percent, yDomain: 0...100, xDomain: xDomain, height: 160)
                 SeriesStatsRow(stats: SeriesStatistics(points), style: .percent)
                 if let cores = snap?.cpu.value?.perCore, !cores.isEmpty {
                     Divider()
@@ -118,8 +111,8 @@ struct LocalMonitorView: View {
                             VStack(spacing: 3) {
                                 GeometryReader { geo in
                                     ZStack(alignment: .bottom) {
-                                        RoundedRectangle(cornerRadius: 3).fill(NX.track)
-                                        RoundedRectangle(cornerRadius: 3).fill(NX.series(0))
+                                        RoundedRectangle(cornerRadius: 3).fill(NX.data.opacity(0.16))
+                                        RoundedRectangle(cornerRadius: 3).fill(NX.data)
                                             .frame(height: max(2, geo.size.height * v))
                                     }
                                 }
@@ -146,7 +139,7 @@ struct LocalMonitorView: View {
     // MARK: Memory
 
     private func memoryCard(_ snap: LocalSnapshot?) -> some View {
-        Card {
+        Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Memory"), symbol: "memorychip") {
                     if let m = snap?.memory.value {
@@ -155,24 +148,25 @@ struct LocalMonitorView: View {
                 }
                 if let m = snap?.memory.value {
                     let segments = [
-                        SegmentBar.Segment(id: "app", value: Double(m.appMemory), color: NX.series(0)),
-                        SegmentBar.Segment(id: "wired", value: Double(m.wired), color: NX.series(1)),
-                        SegmentBar.Segment(id: "compressed", value: Double(m.compressed), color: NX.series(2)),
-                        SegmentBar.Segment(id: "cached", value: Double(m.cachedFiles), color: NX.series(3).opacity(0.55)),
+                        SegmentBar.Segment(id: "app", value: Double(m.appMemory), color: NX.share(0)),
+                        SegmentBar.Segment(id: "wired", value: Double(m.wired), color: NX.share(1)),
+                        SegmentBar.Segment(id: "compressed", value: Double(m.compressed), color: NX.share(2)),
+                        SegmentBar.Segment(id: "cached", value: Double(m.cachedFiles), color: NX.share(3)),
                     ]
                     SegmentBar(segments: segments, total: Double(m.total), height: 12)
                     HStack(spacing: NX.Space.m) {
-                        LegendSwatch(color: NX.series(0), label: L("App"), value: NXFormat.bytes(m.appMemory))
-                        LegendSwatch(color: NX.series(1), label: L("Wired"), value: NXFormat.bytes(m.wired))
-                        LegendSwatch(color: NX.series(2), label: L("Compressed"), value: NXFormat.bytes(m.compressed))
-                        LegendSwatch(color: NX.series(3).opacity(0.55), label: L("Cached"), value: NXFormat.bytes(m.cachedFiles))
+                        LegendSwatch(color: NX.share(0), label: L("App"), value: NXFormat.bytes(m.appMemory))
+                        LegendSwatch(color: NX.share(1), label: L("Wired"), value: NXFormat.bytes(m.wired))
+                        LegendSwatch(color: NX.share(2), label: L("Compressed"), value: NXFormat.bytes(m.compressed))
+                        LegendSwatch(color: NX.share(3), label: L("Cached"), value: NXFormat.bytes(m.cachedFiles))
                     }
                 } else if let r = snap?.memory.unavailableReason {
                     UnavailableValue(reason: r)
                 }
+                Divider()
                 TimeSeriesChart(series: [
-                    ChartSeries(id: "used", name: L("Used"), color: NX.series(2), points: series(.memory)),
-                    ChartSeries(id: "pressure", name: L("Pressure"), color: NX.series(1), points: series(.memoryPressure)),
+                    ChartSeries(id: "used", name: L("Used"), color: NX.data, points: series(.memory)),
+                    ChartSeries(id: "pressure", name: L("Pressure"), color: NX.dataSecond, points: series(.memoryPressure)),
                 ], style: .percent, yDomain: 0...100, xDomain: xDomain, height: 120)
                 HStack(spacing: NX.Space.xl) {
                     MetricBlock(label: L("Swap used"), value: NXFormat.bytes(snap?.memory.value?.swapUsed), detail: snap?.memory.value.map { L("of %@ allocated", NXFormat.bytes($0.swapTotal)) }, font: NX.Font.metricS)
@@ -186,7 +180,7 @@ struct LocalMonitorView: View {
     // MARK: Disk
 
     private func diskCard(_ snap: LocalSnapshot?) -> some View {
-        Card {
+        Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Startup disk"), symbol: "internaldrive")
                 if let d = snap?.disk.value {
@@ -196,13 +190,13 @@ struct LocalMonitorView: View {
                         Spacer()
                         Text(L("%@ available", NXFormat.bytes(d.available, style: .file))).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                     }
-                    MeterBar(fraction: d.usedFraction, color: Tone.load(d.usedFraction, warn: 0.85, crit: 0.95) == .good ? NX.series(6) : Tone.load(d.usedFraction, warn: 0.85, crit: 0.95).color, height: 8)
+                    MeterBar(fraction: d.usedFraction, color: Tone.load(d.usedFraction, warn: 0.85, crit: 0.95), height: 6)
                     if let r = d.readBytesPerSecond.unavailableReason, r == .disabledByUser || r == .notSupported {
                         UnavailableValue(reason: r)
                     } else {
                         TimeSeriesChart(series: [
-                            ChartSeries(id: "read", name: L("Read"), color: NX.series(0), points: series(.diskRead)),
-                            ChartSeries(id: "write", name: L("Write"), color: NX.series(1), points: series(.diskWrite)),
+                            ChartSeries(id: "read", name: L("Read"), color: NX.data, points: series(.diskRead)),
+                            ChartSeries(id: "write", name: L("Write"), color: NX.dataSecond, points: series(.diskWrite)),
                         ], style: .rate, xDomain: xDomain, height: 120)
                     }
                 } else if let r = snap?.disk.unavailableReason {
@@ -215,15 +209,15 @@ struct LocalMonitorView: View {
     // MARK: Network
 
     private func networkCard(_ snap: LocalSnapshot?) -> some View {
-        Card {
+        Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Network throughput"), symbol: "arrow.up.arrow.down", subtitle: L("System-wide aggregate of all interfaces"))
                 if let r = snap?.network.unavailableReason, r == .disabledByUser {
                     Notice(tone: .paused, title: L("Throughput collection is off"), message: L("Enable it in Settings › Privacy."))
                 } else {
                     TimeSeriesChart(series: [
-                        ChartSeries(id: "in", name: L("Download"), color: NX.series(0), points: series(.netIn)),
-                        ChartSeries(id: "out", name: L("Upload"), color: NX.series(1), points: series(.netOut)),
+                        ChartSeries(id: "in", name: L("Download"), color: NX.data, points: series(.netIn)),
+                        ChartSeries(id: "out", name: L("Upload"), color: NX.dataSecond, points: series(.netOut)),
                     ], style: .rate, xDomain: xDomain, height: 150)
                     Text(L("Only total byte counters are read. NEXUS does not inspect connections, destinations or traffic content."))
                         .font(.system(size: 10)).foregroundStyle(NX.textTertiary)
@@ -235,7 +229,7 @@ struct LocalMonitorView: View {
     // MARK: Battery
 
     private func batteryCard(_ snap: LocalSnapshot?) -> some View {
-        Card {
+        Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Battery"), symbol: "battery.75percent")
                 if let b = snap?.battery.value {
@@ -250,7 +244,7 @@ struct LocalMonitorView: View {
                         .frame(width: 92, height: 92)
                         VStack(alignment: .leading, spacing: 0) {
                             KeyValueRow(L("State"), b.state.title)
-                            KeyValueRow(L("Time remaining"), b.minutesRemaining.map { NXFormat.duration(Double($0) * 60) } ?? "Calculating…")
+                            KeyValueRow(L("Time remaining"), b.minutesRemaining.map { NXFormat.duration(Double($0) * 60) } ?? L("Calculating…"))
                             KeyValueRow(L("Health"), b.healthFraction.map { L("%@ of design capacity", NXFormat.percent($0)) } ?? (b.condition ?? "—"))
                             KeyValueRow(L("Condition"), b.condition ?? "—")
                             KeyValueRow(L("Cycle count"), b.cycleCount.map(String.init) ?? "—")
@@ -261,7 +255,7 @@ struct LocalMonitorView: View {
                     }
                     TimeSeriesChart(series: [ChartSeries(id: "battery", name: L("Charge"), color: NX.good, points: series(.battery))], style: .percent, yDomain: 0...100, xDomain: xDomain, height: 90)
                 } else if let r = snap?.battery.unavailableReason {
-                    EmptyStateView(symbol: "powerplug", title: r == .notPresent ? "No battery" : r.title, message: r.explanation)
+                    EmptyStateView(symbol: "powerplug", title: r == .notPresent ? L("No battery") : r.title, message: r.explanation)
                 }
             }
         }
@@ -270,7 +264,7 @@ struct LocalMonitorView: View {
     // MARK: Sensors
 
     private func sensorsCard(_ snap: LocalSnapshot?) -> some View {
-        Card {
+        Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 CardHeader(L("Thermals & power"), symbol: "thermometer.medium", subtitle: L("Only readings with a supported interface are shown"))
                 if let s = snap?.system {

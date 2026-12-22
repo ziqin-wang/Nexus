@@ -1,527 +1,374 @@
 import SwiftUI
-import Charts
 import NexusCore
-import UniformTypeIdentifiers
 
-enum ResearchLayout: String, CaseIterable, Identifiable {
-    case list = "List", board = "Board", timeline = "Timeline"
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .list: "list.bullet"
-        case .board: "rectangle.split.3x1"
-        case .timeline: "chart.bar.xaxis"
-        }
-    }
-}
+/// What the research page shows; kept while moving between modules.
+@MainActor
+@Observable
+final class ResearchPageState {
+    enum Scope: Hashable { case today, experiments, project(UUID) }
+    enum Capture: Hashable, CaseIterable { case todo, experiment, note }
 
-extension ResearchStatus {
-    var tone: Tone {
-        switch self {
-        case .planned: .neutral
-        case .queued: .info
-        case .running: .info
-        case .paused: .paused
-        case .completed: .good
-        case .failed: .critical
-        case .cancelled: .paused
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .planned: "circle.dashed"
-        case .queued: "clock"
-        case .running: "play.circle.fill"
-        case .paused: "pause.circle"
-        case .completed: "checkmark.circle.fill"
-        case .failed: "xmark.circle.fill"
-        case .cancelled: "slash.circle"
-        }
-    }
+    var scope: Scope = .today { didSet { if scope != oldValue { selection = nil } } }
+    /// The experiment open in the inspector.
+    var selection: UUID?
+    /// The quick-capture panel, when open.
+    var capture: Capture?
+    var captureText = ""
 }
 
 struct ResearchView: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
-    @State private var layout: ResearchLayout = .board
-    @State private var project: String = ""
-    @State private var statusFilter: ResearchStatus?
-    @State private var search = ""
-    @State private var editing: ResearchTask?
+    @Environment(ToastCenter.self) private var toasts
+
+    private var store: ResearchStore { container.workspace.research }
+    private var state: ResearchPageState { router.research }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ResearchList().frame(width: 188)
+            Rectangle().fill(NX.hairline).frame(width: 1).ignoresSafeArea()
+            InspectorLayout(isPresented: store.task(state.selection) != nil, back: { state.selection = nil }) {
+                main.unreadableNotice(store.unreadableCopy)
+            } detail: {
+                if let task = store.task(state.selection) { ExperimentInspector(task: task).id(task.id) }
+            }
+        }
+        .navigationTitle(L("Research Tasks"))
+        .toolbar {
+            ModeToolbarBadge()
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button(L("Copy this week's report")) { copyReport(days: 7) }
+                    Button(L("Copy this month's report")) { copyReport(days: 30) }
+                } label: { Label(L("Report"), systemImage: "doc.on.doc") }
+                .help(L("Copies progress as Markdown, assembled from what you recorded"))
+                .disabled(store.projects.isEmpty)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button { state.capture = .todo } label: { Label(L("New"), systemImage: "plus") }
+                    .help(L("New to-do, experiment or log entry (⌘N)"))
+            }
+        }
+        .onChange(of: router.newItemRequest) { state.capture = .todo }
+    }
+
+    @ViewBuilder private var main: some View {
+        switch state.scope {
+        case .today: ResearchTodayView()
+        case .experiments: AllExperimentsView()
+        case .project(let id):
+            if let project = store.project(id) { ResearchProjectView(project: project).id(id) } else { ResearchTodayView() }
+        }
+    }
+
+    private func copyReport(days: Int) {
+        var project: ResearchProject?
+        if case .project(let id) = state.scope { project = store.project(id) }
+        Pasteboard.copy(store.report(project, days: days))
+        toasts.show(L("Report copied as Markdown"))
+    }
+}
+
+// MARK: - List column
+
+private struct ResearchList: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
+    @AppStorage("research.showFinished") private var showFinished = false
+    @State private var adding = false
+    @State private var newName = ""
+    @FocusState private var nameFocused: Bool
 
     private var store: ResearchStore { container.workspace.research }
 
-    private var filtered: [ResearchTask] {
-        store.tasks.filter { t in
-            (project.isEmpty || t.project == project)
-            && (statusFilter == nil || t.status == statusFilter)
-            && (search.isEmpty || t.name.localizedCaseInsensitiveContains(search) || t.notes.localizedCaseInsensitiveContains(search) || t.tags.contains { $0.localizedCaseInsensitiveContains(search) })
-        }
-        .sorted { ($0.startedAt ?? $0.createdAt) > ($1.startedAt ?? $1.createdAt) }
-    }
-
     var body: some View {
-        @Bindable var router = router
+        let agenda = store.agenda()
+        let active = store.projects.filter(\.isActive), held = store.projects.filter { $0.onHold && $0.stage != .done }, finished = store.projects.filter { $0.stage == .done }
         VStack(spacing: 0) {
-            filterBar
-            Divider()
-            Group {
-                if store.tasks.isEmpty {
-                    EmptyStateView(symbol: "flask", title: L("No experiments yet"),
-                                   message: L("Track experiment metadata: project, server, GPUs, timing and results. NEXUS never starts, stops or changes real jobs.")) {
-                        Button(L("New Experiment…")) { editing = newTask() }.buttonStyle(.borderedProminent)
-                    }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    switch layout {
-                    case .list: ResearchList(tasks: filtered, onOpen: { editing = $0 })
-                    case .board: ResearchBoard(tasks: filtered, onOpen: { editing = $0 })
-                    case .timeline: ResearchTimeline(tasks: filtered, onOpen: { editing = $0 })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    row(.today, L("Today"), symbol: "sun.max", trailing: agenda.today.isEmpty ? nil : "\(agenda.today.count)")
+                    row(.experiments, L("All Experiments"), symbol: "flask", trailing: agenda.running.isEmpty ? nil : "\(agenda.running.count)")
+                        .help(LP("%@ experiment running", "%@ experiments running", agenda.running.count))
+                    group(L("In Progress"), active)
+                    group(L("On Hold"), held)
+                    if !finished.isEmpty {
+                        Button { showFinished.toggle() } label: {
+                            HStack(spacing: 4) {
+                                Text(L("Finished")).font(NX.Font.captionMedium)
+                                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(showFinished ? 90 : 0))
+                            }
+                            .foregroundStyle(NX.textTertiary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4)
+                        if showFinished { ForEach(finished) { projectRow($0) } }
                     }
                 }
+                .padding(8)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if adding {
+                    TextField(L("Project name"), text: $newName)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($nameFocused)
+                        .onSubmit(create)
+                        .onExitCommand { adding = false; newName = "" }
+                        .takesFocus($nameFocused)
+                } else {
+                    Button { adding = true } label: {
+                        Label(L("New Project"), systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.quiet)
+                }
+            }
+            .padding(8)
         }
         .background(NX.canvas)
-        .navigationTitle(L("Research Tasks"))
-        .navigationSubtitle(L("%@ running · %@ total", store.running.count, store.tasks.count))
-        .searchable(text: $search, placement: .toolbar, prompt: L("Search experiments"))
-        .toolbar {
-            ModeToolbarBadge()
-            ToolbarItem(placement: .principal) {
-                Picker(L("Layout"), selection: $layout) {
-                    ForEach(ResearchLayout.allCases) { Text(L($0.rawValue)).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { editing = newTask() } label: { Label(L("New Experiment"), systemImage: "plus") }.help(L("New experiment (⌘N)"))
-            }
-        }
-        .sheet(item: $editing) { t in ResearchEditor(task: t, isNew: !store.tasks.contains { $0.id == t.id }) }
-        .onChange(of: router.newItemRequest) { editing = newTask() }
-        .onAppear {
-            if let id = router.selectedTask, let t = store.tasks.first(where: { $0.id == id }) {
-                editing = t
-                router.selectedTask = nil
-            }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ projects: [ResearchProject]) -> some View {
+        if !projects.isEmpty {
+            Text(title).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
+                .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(projects) { projectRow($0) }
         }
     }
 
-    private func newTask() -> ResearchTask {
-        ResearchTask(name: "", project: project.isEmpty ? (store.projects.first ?? "") : project)
+    private func projectRow(_ p: ResearchProject) -> some View {
+        let days = p.isActive ? p.nextMilestone?.daysLeft(now: .now) : nil
+        return row(.project(p.id), p.name, symbol: nil, trailing: days.flatMap { $0 <= 60 ? ($0 < 0 ? L("late") : $0 == 0 ? L("today") : L("%@d", $0)) : nil }, urgent: (days ?? 99) <= 3)
+            .help(p.nextMilestone.map { "\($0.title) · \(NXFormat.due($0.due ?? .now))" } ?? p.question)
+            .contextMenu { ProjectActions(project: p) }
     }
 
-    private var filterBar: some View {
-        HStack(spacing: NX.Space.m) {
-            Picker(L("Project"), selection: $project) {
-                Text(L("All projects")).tag("")
-                ForEach(store.projects, id: \.self) { Text($0).tag($0) }
+    private func row(_ scope: ResearchPageState.Scope, _ title: String, symbol: String?, trailing: String?, urgent: Bool = false) -> some View {
+        let selected = router.research.scope == scope
+        return Button { router.research.scope = scope } label: {
+            HStack(spacing: 7) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(selected ? NX.accent : NX.textSecondary).frame(width: 16) }
+                Text(title).font(NX.Font.body).foregroundStyle(selected ? NX.accent : NX.textPrimary).lineLimit(1)
+                Spacer(minLength: 4)
+                if let trailing { Text(trailing).font(NX.Font.caption).monospacedDigit().foregroundStyle(urgent ? NX.critical : NX.textTertiary).lineLimit(1).fixedSize() }
             }
-            .fixedSize()
-            Picker(L("Status"), selection: $statusFilter) {
-                Text(L("Any status")).tag(ResearchStatus?.none)
-                ForEach(ResearchStatus.allCases, id: \.self) { Text($0.title).tag(ResearchStatus?.some($0)) }
-            }
-            .fixedSize()
-            Spacer()
-            ForEach([ResearchStatus.running, .queued, .completed, .failed], id: \.self) { s in
-                let n = store.tasks.filter { $0.status == s }.count
-                HStack(spacing: 4) {
-                    Image(systemName: s.symbol).foregroundStyle(s.tone.color).font(.system(size: 10))
-                    Text("\(s.title) \(n)").font(NX.Font.caption).foregroundStyle(NX.textSecondary).monospacedDigit()
-                }
-            }
-            if store.simulated { SimulatedBadge(compact: true) }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
         }
-        .controlSize(.small)
-        .padding(.horizontal, NX.Space.l)
-        .padding(.vertical, 8)
-        .background(NX.surface)
+        .buttonStyle(.plain)
+        .hoverHighlight(radius: NX.Radius.small, selected: selected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func create() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { adding = false; return }
+        do {
+            let p = try store.upsert(ResearchProject(name: name, stage: .idea))
+            router.research.scope = .project(p.id)
+            newName = ""
+            adding = false
+        } catch { toasts.fail(error) }
     }
 }
 
-// MARK: - List
-
-struct ResearchList: View {
-    var tasks: [ResearchTask]
-    var onOpen: (ResearchTask) -> Void
+/// Menu entries that act on a whole project.
+struct ProjectActions: View {
+    var project: ResearchProject
     @Environment(AppContainer.self) private var container
-    @State private var selection: UUID?
+    @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
 
     var body: some View {
-        let servers = container.workspace.servers
-        Table(tasks, selection: $selection) {
-            TableColumn(L("Status")) { t in StatusPill(tone: t.status.tone, text: t.status.title, compact: true) }.width(min: 80, ideal: 92)
-            TableColumn(L("Experiment")) { t in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(t.name).font(NX.Font.bodyMedium)
-                    Text(t.project).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                }
-            }.width(min: 200, ideal: 280)
-            TableColumn(L("Server")) { t in Text(servers.server(t.serverID)?.name ?? "—").foregroundStyle(NX.textSecondary) }.width(min: 90, ideal: 120)
-            TableColumn(L("GPUs")) { t in Text(t.gpuIndices.isEmpty ? "—" : t.gpuIndices.map(String.init).joined(separator: ",")).monospacedDigit() }.width(70)
-            TableColumn(L("Started")) { t in Text(t.startedAt.map(NXFormat.dateTime) ?? "—").foregroundStyle(NX.textSecondary) }.width(min: 110, ideal: 130)
-            TableColumn(L("Runtime")) { t in Text(NXFormat.duration(t.runtime(now: .now))).monospacedDigit() }.width(80)
-            TableColumn(L("Result")) { t in Text(t.resultSummary).foregroundStyle(NX.textSecondary).lineLimit(1) }
+        let store = container.workspace.research
+        Button(project.onHold ? L("Resume Project") : L("Put on Hold")) { store.edit(project.id) { $0.onHold.toggle() } }
+        Button(L("Copy this week's report")) {
+            Pasteboard.copy(store.report(project))
+            toasts.show(L("Report copied as Markdown"))
         }
-        .contextMenu(forSelectionType: UUID.self) { ids in
-            if let id = ids.first, let t = tasks.first(where: { $0.id == id }) {
-                Button(L("Open…")) { onOpen(t) }
-                Menu(L("Set Status")) {
-                    ForEach(ResearchStatus.allCases, id: \.self) { s in Button(s.title) { container.workspace.research.setStatus(id, s) } }
-                }
+        Divider()
+        Button(L("Delete Project"), role: .destructive) {
+            guard let removed = store.deleteProject(project.id) else { return }
+            if router.research.scope == .project(project.id) { router.research.scope = .today }
+            toasts.show(removed.tasks.isEmpty ? L("Deleted “%@”", project.name) : L("Deleted “%@” with %@ experiments", project.name, removed.tasks.count)) {
+                store.restore(removed.project, tasks: removed.tasks)
             }
-        } primaryAction: { ids in
-            if let id = ids.first, let t = tasks.first(where: { $0.id == id }) { onOpen(t) }
         }
     }
 }
 
-// MARK: - Board
+// MARK: - Shared pieces
 
-struct ResearchBoard: View {
-    var tasks: [ResearchTask]
-    var onOpen: (ResearchTask) -> Void
-    @Environment(AppContainer.self) private var container
-    @State private var targeted: ResearchStatus?
+extension ResearchStatus {
+    var tone: Tone {
+        switch self {
+        case .planned, .cancelled: .neutral
+        case .queued: .paused
+        case .running: .info
+        case .paused: .paused
+        case .completed: .good
+        case .failed: .critical
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .planned: "circle.dotted"
+        case .queued: "clock"
+        case .running: "play.circle.fill"
+        case .paused: "pause.circle"
+        case .completed: "checkmark.circle"
+        case .failed: "xmark.circle"
+        case .cancelled: "minus.circle"
+        }
+    }
+}
+
+extension ResearchVerdict {
+    var symbol: String {
+        switch self {
+        case .confirmed: "checkmark"
+        case .rejected: "xmark"
+        case .unclear: "questionmark"
+        }
+    }
+}
+
+/// The date of a to-do. Reads like speech, edits by typing ("周五") or picking.
+struct DueButton: View {
+    var date: Date?
+    var showPlaceholder = true
+    var change: (Date?) -> Void
+    @State private var open = false
+    @State private var typed = ""
 
     var body: some View {
-        GeometryReader { geo in
-            let columns = CGFloat(ResearchStatus.boardColumns.count)
-            let width = max(180, (geo.size.width - NX.Space.l * 2 - NX.Space.m * (columns - 1)) / columns)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: NX.Space.m) {
-                    ForEach(ResearchStatus.boardColumns, id: \.self) { status in
-                        column(status).frame(width: width)
-                    }
-                }
-                .padding(NX.Space.l)
-                .frame(minHeight: geo.size.height, alignment: .top)
+        let late = date.map { $0 < Calendar.current.startOfDay(for: .now) } ?? false
+        Button { open = true } label: {
+            if let date {
+                Text(NXFormat.due(date)).foregroundStyle(late ? NX.critical : Calendar.current.isDateInToday(date) ? NX.accent : NX.textSecondary)
+            } else {
+                Image(systemName: "calendar").foregroundStyle(NX.textTertiary)
             }
+        }
+        .buttonStyle(.quiet)
+        .opacity(date == nil && !showPlaceholder ? 0 : 1)
+        .help(date.map(NXFormat.fullDay) ?? L("Set a date"))
+        .accessibilityLabel(date.map { L("Due %@", NXFormat.due($0)) } ?? L("Set a date"))
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: NX.Space.s) {
+                TextField(L("e.g. Friday, Jan 28, in 3 days"), text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        guard let found = NaturalDate.extract(typed, now: .now, anywhere: true) else { return }
+                        set(found.date)
+                    }
+                DatePicker("", selection: Binding(get: { date ?? .now }, set: { set($0) }), displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                if date != nil { Button(L("Clear Date")) { set(nil) }.buttonStyle(.quiet) }
+            }
+            .padding(NX.Space.m)
+            .frame(width: 236)
+            .panelSurface()
         }
     }
 
-    private func column(_ status: ResearchStatus) -> some View {
-        let items = tasks.filter { $0.status == status || (status == .running && $0.status == .paused) || (status == .failed && $0.status == .cancelled) }
-        return VStack(alignment: .leading, spacing: NX.Space.s) {
-            HStack(spacing: 6) {
-                Image(systemName: status.symbol).foregroundStyle(status.tone.color).font(.system(size: 11, weight: .semibold))
-                Text(status.title).font(NX.Font.cardTitle)
-                Text("\(items.count)").font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit()
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-            ScrollView {
-                LazyVStack(spacing: NX.Space.s) {
-                    ForEach(items) { t in
-                        ResearchCardView(task: t)
-                            .onTapGesture { onOpen(t) }
-                            .draggable(t.id.uuidString)
-                    }
-                    if items.isEmpty {
-                        Text(L("Drop experiments here")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                            .frame(maxWidth: .infinity).padding(.vertical, 24)
-                    }
-                }
-            }
-        }
-        .padding(10)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(targeted == status ? NX.selection : NX.track.opacity(0.45), in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
-        .dropDestination(for: String.self) { ids, _ in
-            for s in ids { if let id = UUID(uuidString: s) { container.workspace.research.setStatus(id, status) } }
-            return true
-        } isTargeted: { targeted = $0 ? status : (targeted == status ? nil : targeted) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L("%@ column", status.title))
+    private func set(_ d: Date?) {
+        change(d.map { Calendar.current.startOfDay(for: $0) })
+        typed = ""
+        open = false
     }
 }
 
-struct ResearchCardView: View {
+/// One thing to do.
+struct TodoRow: View {
+    var todo: ResearchTodo
+    var project: ResearchProject
+    var showProject = false
+    @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
+    @State private var hovering = false
+
+    private var store: ResearchStore { container.workspace.research }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            CheckCircle(isOn: !todo.isOpen, label: todo.title) { toggle() }
+            if todo.isMilestone { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(NX.accent).help(L("Milestone")) }
+            InlineText(placeholder: L("To-do"), value: todo.title) { text in change { $0.title = text } }
+                .strikethrough(!todo.isOpen)
+                .foregroundStyle(todo.isOpen ? NX.textPrimary : NX.textTertiary)
+            if showProject {
+                Button(project.name) { router.openProject(project.id) }.buttonStyle(.quiet).lineLimit(1).fixedSize()
+            }
+            if todo.isOpen {
+                DueButton(date: todo.due, showPlaceholder: hovering) { d in change { $0.due = d } }.fixedSize().frame(minWidth: 62, alignment: .trailing)
+            } else if let done = todo.doneAt {
+                Text(NXFormat.day(done)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+            }
+        }
+        .frame(minHeight: 30)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .hoverHighlight(radius: NX.Radius.small)
+        .padding(.horizontal, -6)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(todo.isMilestone ? L("Not a Milestone") : L("Mark as Milestone")) { change { $0.isMilestone.toggle() } }
+            Button(L("Delete"), role: .destructive, action: remove)
+        }
+    }
+
+    @discardableResult
+    private func change(_ edit: (inout ResearchTodo) -> Void) -> Bool {
+        store.edit(project.id) { p in
+            if let i = p.todos.firstIndex(where: { $0.id == todo.id }) { edit(&p.todos[i]) }
+        }
+    }
+
+    private func toggle() {
+        let wasOpen = todo.isOpen
+        withAnimation(.smooth(duration: 0.25)) { store.toggleTodo(todo.id, in: project.id) }
+        if wasOpen { toasts.show(L("Done: %@", todo.title)) { [id = todo.id, pid = project.id, store] in store.toggleTodo(id, in: pid) } }
+    }
+
+    private func remove() {
+        let removed = todo, pid = project.id
+        store.edit(pid) { p in p.todos.removeAll { $0.id == removed.id } }
+        toasts.show(L("Deleted “%@”", removed.title)) { [store] in store.edit(pid) { $0.todos.append(removed) } }
+    }
+}
+
+/// Menu entries shared by every place that lists experiments.
+struct ExperimentActions: View {
     var task: ResearchTask
     @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
 
     var body: some View {
-        let server = container.workspace.servers.server(task.serverID)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                Text(task.name).font(NX.Font.bodyMedium).lineLimit(2)
-                Spacer(minLength: 4)
-                if task.status == .paused || task.status == .cancelled { StatusPill(tone: task.status.tone, text: task.status.title, compact: true) }
-            }
-            Text(task.project).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-            if let server {
-                HStack(spacing: 4) {
-                    Image(systemName: "server.rack").font(.system(size: 9))
-                    Text(server.name)
-                    if !task.gpuIndices.isEmpty { Text("· GPU \(task.gpuIndices.map(String.init).joined(separator: ","))") }
-                }
-                .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                if task.status == .running, let rt = container.workspace.servers.runtime[server.id], let snap = rt.latest, rt.state.isOnline {
-                    let gpus = snap.gpus.filter { task.gpuIndices.contains($0.index) }
-                    if !gpus.isEmpty {
-                        HStack(spacing: 2) {
-                            ForEach(gpus) { g in GPUCell(utilization: g.utilization, memory: g.memoryFraction).frame(width: 10, height: 14) }
-                            Text(L("live GPU load")).font(.system(size: 9)).foregroundStyle(NX.textTertiary).padding(.leading, 3)
-                        }
-                    }
-                }
-            }
-            if task.status == .running {
-                TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    VStack(alignment: .leading, spacing: 3) {
-                        MeterBar(fraction: task.estimatedProgress(now: ctx.date), color: NX.accent, height: 4)
-                        Text(L("Running %@", NXFormat.duration(task.runtime(now: ctx.date)))).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
-                    }
-                }
-            } else if task.status.isFinished, let rt = task.runtime(now: .now) {
-                Text(L("Ran %@", NXFormat.duration(rt))).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
-            }
-            if !task.resultSummary.isEmpty {
-                Text(task.resultSummary).font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(2)
+        let store = container.workspace.research
+        Menu(L("Set Status")) {
+            ForEach(ResearchStatus.allCases, id: \.self) { s in Button(s.title) { store.setStatus(task.id, s) } }
+        }
+        Button(L("Duplicate as New Run")) {
+            if let copy = store.duplicate(task.id) { router.research.selection = copy.id }
+        }
+        if let project = store.project(named: task.project) {
+            Button(project.baselineID == task.id ? L("No Longer the Baseline") : L("Use as Baseline")) {
+                store.edit(project.id) { $0.baselineID = $0.baselineID == task.id ? nil : task.id }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous).strokeBorder(NX.hairline))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(L("Drag to another column to change status"))
-    }
-}
-
-// MARK: - Timeline
-
-struct ResearchTimeline: View {
-    var tasks: [ResearchTask]
-    var onOpen: (ResearchTask) -> Void
-    @State private var days = 7
-
-    var body: some View {
-        let now = Date()
-        let start = now.addingTimeInterval(-Double(days) * 86_400)
-        let rows = tasks.filter { t in
-            guard let s = t.startedAt else { return false }
-            return (t.endedAt ?? now) >= start && s <= now
-        }
-        Page {
-            Card {
-                VStack(alignment: .leading, spacing: NX.Space.m) {
-                    CardHeader(L("Experiment timeline"), symbol: "chart.bar.xaxis", subtitle: L("Bars span start to end; running experiments extend to now")) {
-                        Picker("", selection: $days) {
-                            Text(L("24 hours")).tag(1)
-                            Text(L("7 days")).tag(7)
-                            Text(L("30 days")).tag(30)
-                        }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    }
-                    if rows.isEmpty {
-                        Text(L("No experiments ran in this period.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    } else {
-                        Chart(rows) { t in
-                            BarMark(xStart: .value(L("Start"), max(t.startedAt ?? now, start)), xEnd: .value(L("End"), t.endedAt ?? now),
-                                    y: .value(L("Experiment"), t.name))
-                                .foregroundStyle(t.status.tone.color.opacity(t.status == .running ? 0.85 : 0.65))
-                                .cornerRadius(4)
-                                .annotation(position: .overlay, alignment: .leading) {
-                                    Text(NXFormat.duration(t.runtime(now: now))).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white).padding(.leading, 4)
-                                }
-                        }
-                        .chartXScale(domain: start...now)
-                        .chartYAxis { AxisMarks { _ in AxisValueLabel().font(.system(size: 11)) } }
-                        .chartXAxis {
-                            AxisMarks(values: .automatic(desiredCount: 6)) { _ in
-                                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
-                                AxisValueLabel(format: days == 1 ? .nxDateTime.hour() : .nxDateTime.month(.abbreviated).day()).font(.system(size: 10))
-                            }
-                        }
-                        .frame(height: max(140, CGFloat(rows.count) * 34 + 40))
-                        HStack(spacing: NX.Space.m) {
-                            ForEach([ResearchStatus.running, .completed, .failed, .paused], id: \.self) { s in
-                                HStack(spacing: 4) {
-                                    RoundedRectangle(cornerRadius: 2).fill(s.tone.color).frame(width: 12, height: 8)
-                                    Text(s.title).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Card {
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    CardHeader(L("History"), symbol: "clock.arrow.circlepath")
-                    ForEach(tasks.filter { $0.status.isFinished }.sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }.prefix(20)) { t in
-                        HStack(spacing: 10) {
-                            Image(systemName: t.status.symbol).foregroundStyle(t.status.tone.color)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(t.name).font(NX.Font.callout)
-                                Text("\(t.project) · \(t.endedAt.map(NXFormat.dateTime) ?? "—")").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                            }
-                            Spacer()
-                            Text(t.resultSummary).font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(1).frame(maxWidth: 280, alignment: .trailing)
-                        }
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                        .onTapGesture { onOpen(t) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Editor
-
-struct ResearchEditor: View {
-    @State var task: ResearchTask
-    var isNew: Bool
-    @Environment(AppContainer.self) private var container
-    @Environment(\.dismiss) private var dismiss
-    @State private var tagsText = ""
-    @State private var gpuText = ""
-    @State private var hasStart = false
-    @State private var hasEnd = false
-    @State private var expectedHours: Double = 0
-    @State private var logKind = 0
-    @State private var logPath = ""
-    @State private var remoteRef = ""
-    @State private var logTail: String?
-    @State private var logError: String?
-    @State private var metricsText = ""
-    @State private var error: String?
-
-    init(task: ResearchTask, isNew: Bool) {
-        _task = State(initialValue: task)
-        self.isNew = isNew
-        _tagsText = State(initialValue: task.tags.joined(separator: ", "))
-        _gpuText = State(initialValue: task.gpuIndices.map(String.init).joined(separator: ", "))
-        _hasStart = State(initialValue: task.startedAt != nil)
-        _hasEnd = State(initialValue: task.endedAt != nil)
-        _expectedHours = State(initialValue: (task.expectedDuration ?? 0) / 3_600)
-        _metricsText = State(initialValue: task.metrics.map { "\($0.name)=\($0.value)" }.joined(separator: "\n"))
-        switch task.logSource {
-        case .none: break
-        case .localFile(let p): _logKind = State(initialValue: 1); _logPath = State(initialValue: p)
-        case .remoteReference(let r): _logKind = State(initialValue: 2); _remoteRef = State(initialValue: r)
-        }
-    }
-
-    var body: some View {
-        let servers = container.workspace.servers
-        VStack(spacing: 0) {
-            Form {
-                Section(L("Experiment")) {
-                    TextField(L("Name"), text: $task.name)
-                    TextField(L("Project"), text: $task.project)
-                    Picker(L("Status"), selection: $task.status) { ForEach(ResearchStatus.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) } }
-                    TextField(L("Tags"), text: $tagsText, prompt: Text(L("comma separated")))
-                }
-                Section(L("Resources")) {
-                    Picker(L("Server"), selection: $task.serverID) {
-                        Text(L("None")).tag(UUID?.none)
-                        ForEach(servers.servers) { Text($0.name).tag(UUID?.some($0.id)) }
-                    }
-                    TextField(L("GPU indices"), text: $gpuText, prompt: Text("0, 1, 2, 3"))
-                }
-                Section(L("Timing")) {
-                    Toggle(L("Started"), isOn: $hasStart)
-                    if hasStart {
-                        DatePicker(L("Start"), selection: Binding(get: { task.startedAt ?? .now }, set: { task.startedAt = $0 }))
-                    }
-                    Toggle(L("Ended"), isOn: $hasEnd)
-                    if hasEnd {
-                        DatePicker(L("End"), selection: Binding(get: { task.endedAt ?? .now }, set: { task.endedAt = $0 }))
-                    }
-                    LabeledContent(L("Expected duration")) {
-                        HStack {
-                            TextField("", value: $expectedHours, format: .number.precision(.fractionLength(0...1))).frame(width: 60)
-                            Text(L("hours")).foregroundStyle(NX.textSecondary)
-                        }
-                    }
-                    if let rt = task.runtime(now: .now) { LabeledContent(L("Runtime"), value: NXFormat.duration(rt, units: 3)) }
-                }
-                Section {
-                    Picker(L("Log source"), selection: $logKind) {
-                        Text(L("None")).tag(0)
-                        Text(L("Local file")).tag(1)
-                        Text(L("Remote path (reference only)")).tag(2)
-                    }
-                    if logKind == 1 {
-                        HStack {
-                            TextField(L("Path"), text: $logPath)
-                            Button(L("Choose…")) { if let u = FilePanels.chooseFile(title: L("Choose a log file")) { logPath = u.path } }
-                        }
-                        Button(L("Show Last 64 KB")) { Task { await loadTail() } }.disabled(logPath.isEmpty)
-                        if let logTail {
-                            ScrollView {
-                                Text(logTail).font(NX.Font.monoSmall).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .frame(height: 140)
-                            .padding(6)
-                            .background(NX.sunken, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                        if let logError { Text(logError).font(NX.Font.caption).foregroundStyle(NX.critical) }
-                    }
-                    if logKind == 2 {
-                        TextField(L("Remote path"), text: $remoteRef, prompt: Text("/data/runs/exp/train.log"))
-                    }
-                } header: { Text(L("Logs")) } footer: {
-                    Text(L("A local log is read only when you press the button. Remote paths are stored as a reference; NEXUS does not fetch them."))
-                }
-                Section(L("Results")) {
-                    TextField(L("Summary"), text: $task.resultSummary, axis: .vertical).lineLimit(2...4)
-                    TextField(L("Metrics (one name=value per line)"), text: $metricsText, axis: .vertical).lineLimit(2...6).font(NX.Font.mono)
-                    TextField(L("Notes"), text: $task.notes, axis: .vertical).lineLimit(3...8)
-                }
-            }
-            .formStyle(.grouped)
-            if let error { Text(error).foregroundStyle(NX.critical).font(NX.Font.callout).padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading) }
-            HStack {
-                if !isNew {
-                    Button(L("Delete"), role: .destructive) { container.workspace.research.delete(task.id); dismiss() }
-                }
-                Spacer()
-                Button(L("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? L("Add Experiment") : L("Save")) { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-            }
-            .padding(16)
-        }
-        .frame(width: 560, height: 720)
-    }
-
-    private func loadTail() async {
-        logError = nil
-        switch await ResearchStore.readLogTail(path: logPath) {
-        case .success(let text): logTail = text.isEmpty ? L("(empty file)") : text
-        case .failure(let e): logError = e.localizedDescription; logTail = nil
-        }
-    }
-
-    private func save() {
-        var t = task
-        do {
-            t.tags = try InputValidator.tags(fromCommaSeparated: tagsText)
-            t.gpuIndices = gpuText.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            if !hasStart { t.startedAt = nil }
-            if !hasEnd { t.endedAt = nil }
-            t.expectedDuration = expectedHours > 0 ? expectedHours * 3_600 : nil
-            switch logKind {
-            case 1: t.logSource = .localFile(path: logPath)
-            case 2: t.logSource = .remoteReference(remoteRef)
-            default: t.logSource = .none
-            }
-            t.metrics = metricsText.split(separator: "\n").compactMap { line in
-                let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 2, !parts[0].isEmpty else { return nil }
-                return ResearchMetric(name: String(parts[0].prefix(40)), value: String(parts[1].prefix(80)))
-            }
-            try container.workspace.research.upsert(t)
-            dismiss()
-        } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        Divider()
+        Button(L("Delete"), role: .destructive) {
+            guard let removed = store.delete(task.id) else { return }
+            if router.research.selection == task.id { router.research.selection = nil }
+            toasts.show(L("Deleted “%@”", removed.name)) { try? store.upsert(removed) }
         }
     }
 }

@@ -25,6 +25,11 @@ struct AIUsageHelpView: View {
                         L("NEXUS keeps a local log of how you use AI tools. It never signs in to a provider, never reads browser data or tokens, and never calls private APIs."),
                         L("Grant access for offline, incremental Claude Code and Codex usage. Manual and CSV entries stay separate."),
                     ])
+                    section(L("Prices"), symbol: "tag", [
+                        L("Costs are what the same calls would cost through the API at list price. They are not a bill."),
+                        L("Turn on price updates in the Prices tab and new models get their price without updating NEXUS. Until then a new model is estimated from the closest version, marked “≈”."),
+                        L("Click any model in the Prices tab to enter your own price; it always wins."),
+                    ])
                     section(L("Adding a record"), symbol: "square.and.pencil", [
                         L("Tool: the product name exactly as you want it grouped, for example the assistant or code model you use."),
                         L("Date: the day the usage happened. One record per tool per day keeps the charts readable."),
@@ -60,7 +65,7 @@ struct AIUsageHelpView: View {
                         .textSelection(.enabled)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NX.sunken, in: RoundedRectangle(cornerRadius: 8))
+                        .background(NX.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                         Text(L("Dates use YYYY-MM-DD. Valid sources: official, localStatistics, manualEntry, imported, estimated, unknown. Invalid rows are skipped and counted, never guessed."))
                             .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -115,7 +120,7 @@ struct AIHelpReminder: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .background(NX.accentSoft, in: RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous))
+            .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.medium, style: .continuous))
             .padding(.horizontal, 20)
             .padding(.top, 16)
         }

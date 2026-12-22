@@ -78,10 +78,11 @@ struct CaptureChip: View {
         : (L("Catch-up"), .neutral, L("Read by a catch-up pass or after a restart"))
     Text(text)
       .font(NX.Font.captionMedium)
-      .foregroundStyle(tone == .neutral ? NX.textSecondary : tone.color)
-      .padding(.horizontal, 7)
+      .foregroundStyle(tone == .neutral ? NX.textTertiary : tone.color)
+      .lineLimit(1)
+      .padding(.horizontal, tone == .neutral ? 0 : 7)
       .padding(.vertical, 2)
-      .background((tone == .neutral ? NX.unknown : tone.color).opacity(0.13), in: Capsule())
+      .background(tone == .neutral ? .clear : tone.color.opacity(0.13), in: Capsule())  // only what is worth noticing gets a pill
       .help(help)
   }
 }
@@ -90,6 +91,7 @@ struct CaptureChip: View {
 /// a data quality pill that opens the quality tab.
 struct UsageStatusBar: View {
   let store: LocalUsageStore
+  var openPrices: () -> Void
   var openQuality: () -> Void
 
   var body: some View {
@@ -115,9 +117,13 @@ struct UsageStatusBar: View {
         }
         .foregroundStyle(NX.textSecondary)
       }
-      Text(L("%@ log files", data.files)).foregroundStyle(NX.textSecondary)
+      Text(LP("%@ log file", "%@ log files", data.files)).foregroundStyle(NX.textSecondary)
       if !data.version.isEmpty {
-        Text(L("Prices %@", data.version)).foregroundStyle(NX.textSecondary).lineLimit(1)
+        Button(action: openPrices) {
+          Text(store.updatingPrices ? L("Updating prices…") : data.pricesUpdated.map { L("Prices updated %@", NXFormat.relative($0)) } ?? L("Built-in prices"))
+            .foregroundStyle(NX.textSecondary).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(L("Open the prices tab"))
       }
       Spacer(minLength: 8)
       if store.busy {
@@ -129,14 +135,11 @@ struct UsageStatusBar: View {
         let qualityTone: Tone = doubtful > 0 || data.errors > 0 ? .warning : .good
         Button(action: openQuality) {
           HStack(spacing: 5) {
-            Image(systemName: qualityTone.symbol).font(.system(size: 10, weight: .bold))
+            Image(systemName: qualityTone.symbol).font(.system(size: 11)).foregroundStyle(qualityTone.color)
             Text(L("Data quality %@", NXFormat.percent(fraction, digits: fraction < 1 ? 1 : 0)))
           }
-          .font(NX.Font.captionMedium)
-          .foregroundStyle(qualityTone.color)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 4)
-          .background(qualityTone.color.opacity(0.13), in: Capsule())
+          .foregroundStyle(qualityTone == .good ? NX.textSecondary : qualityTone.color)
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(L("Open the data quality tab"))
@@ -144,11 +147,6 @@ struct UsageStatusBar: View {
     }
     .font(NX.Font.callout)
     .lineLimit(1)
-    .padding(.horizontal, NX.Space.l)
-    .padding(.vertical, 10)
-    .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous).strokeBorder(NX.hairline))
   }
 }
 

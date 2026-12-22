@@ -111,7 +111,7 @@ import Testing
 
   /// Coverage per tool and model over the whole index: live, high confidence, uncertain, priced.
   @Test func coveragePerModel() throws {
-    let prices = try PriceRegistry.bundled()
+    let prices = try PriceBook.bundled()
     func event(_ model: String, live: Bool, uncertain: Bool = false) throws -> UsageEvent {
       var e = UsageEvent(
         source: .claude, model: model, date: .now,
@@ -123,12 +123,12 @@ import Testing
       return e
     }
     var a = UsageBucket(day: day(0), source: .claude, model: "claude-opus-5-5", origin: .cli)
-    try a.add(event("claude-opus-5-5", live: true), registry: prices)
-    try a.add(event("claude-opus-5-5", live: false, uncertain: true), registry: prices)
+    try a.add(event("claude-opus-5-5", live: true), prices: prices)
+    try a.add(event("claude-opus-5-5", live: false, uncertain: true), prices: prices)
     var b = UsageBucket(day: day(-1), source: .claude, model: "claude-opus-5-5", origin: .desktop)
-    try b.add(event("claude-opus-5-5", live: true), registry: prices)
+    try b.add(event("claude-opus-5-5", live: true), prices: prices)
     var c = UsageBucket(day: day(0), source: .claude, model: "claude-haiku-5-5", origin: .desktop)
-    try c.add(event("claude-haiku-5-5", live: false), registry: prices)
+    try c.add(event("claude-haiku-5-5", live: false), prices: prices)
     #expect(a.live == 1 && a.complete == 1 && a.doubtful == 1)
     var s = UsageSnapshot()
     s.buckets = [a, b, c]

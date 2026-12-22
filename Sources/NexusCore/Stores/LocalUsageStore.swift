@@ -19,12 +19,24 @@ import Observation
   @ObservationIgnored private var debounce: Task<Void, Never>?
   @ObservationIgnored private var pending = Set<URL>()
   @ObservationIgnored private var needsFull = false
+  /// Prices changed: the next pass prices everything again without reading any log.
+  @ObservationIgnored private var needsPricing = false
   @ObservationIgnored private var generation = 0
 
-  init(directory: URL, index: UsageIndex? = nil) {
+  /// Whether the public price list is downloaded when it is due. Off until the user turns it on.
+  public private(set) var updatesPrices = false
+  public private(set) var updatingPrices = false
+  public private(set) var priceError: String?
+  @ObservationIgnored private let downloader: PriceDownloading?
+  @ObservationIgnored private var priceSchedule = PriceSchedule()
+
+  init(directory: URL, index: UsageIndex? = nil, prices downloader: PriceDownloading? = nil) {
     files = JSONFileStore(directory: directory)
     self.index = index ?? UsageIndex(directory: directory)
+    self.downloader = downloader
     enabled = (try? files.load(Bool.self, "enabled.json")) == true
+    priceSchedule = (try? files.load(PriceSchedule.self, PriceFile.updates)).flatMap { $0 } ?? PriceSchedule()
+    updatesPrices = priceSchedule.automatic
   }
   public func authorize(_ allow: Bool) {
     do {
@@ -85,7 +97,7 @@ import Observation
     watching = watcher != nil
   }
   private func schedule() {
-    guard enabled, fallback != nil, debounce == nil, task == nil, needsFull || !pending.isEmpty
+    guard enabled, fallback != nil, debounce == nil, task == nil, needsFull || needsPricing || !pending.isEmpty
     else { return }
     debounce = Task { [weak self] in
       guard await Task.pause(seconds: 0.45), let self else { return }
@@ -94,6 +106,7 @@ import Observation
       let changes = self.needsFull ? nil : self.pending
       self.pending.removeAll()
       self.needsFull = false
+      self.needsPricing = false
       self.run(changes: changes)
     }
   }
@@ -122,12 +135,70 @@ import Observation
         try Task.checkCancellation()
         if changes == nil { lastCatchUp = .now }
         snapshot = result
+        updatePricesIfDue()
       } catch is CancellationError { self.error = L("Cancelled") } catch UsageFailure.invalidPrices
       { self.error = L("Invalid price file") } catch {
         self.error = L("Indexing or import failed. Check format, permissions and free space.")
       }
     }
   }
+  // MARK: Prices
+
+  public func setUpdatesPrices(_ on: Bool) {
+    priceSchedule.automatic = on
+    updatesPrices = on
+    savePriceSchedule()
+    if on { updatePrices() }
+  }
+
+  /// Downloads the public price list now and prices everything again.
+  public func updatePrices() {
+    guard let downloader, !updatingPrices else { return }
+    updatingPrices = true
+    priceError = nil
+    priceSchedule.attempted(for: snapshot.modelsWithoutPrice.map(\.id), at: .now)
+    savePriceSchedule()
+    Task {
+      defer { updatingPrices = false }
+      do {
+        try files.write(try files.encode(try await downloader.download()), PriceFile.online)
+        reprice()
+      } catch { priceError = L("Could not download the price list. The prices already here stay in use.") }
+    }
+  }
+
+  private func updatePricesIfDue() {
+    guard updatesPrices, downloader != nil,
+      priceSchedule.isDue(missing: snapshot.modelsWithoutPrice.map(\.id), updated: snapshot.pricesUpdated, now: .now)
+    else { return }
+    updatePrices()
+  }
+
+  private func savePriceSchedule() {
+    if let data = try? files.encode(priceSchedule) { try? files.write(data, PriceFile.updates) }
+  }
+
+  /// The user's own price for a model; nil goes back to the known one.
+  public func setPrice(_ price: CustomPrice?, source: LocalSource, model: String) {
+    var own = (try? files.load([CustomPrice].self, PriceFile.custom)).flatMap { $0 } ?? []
+    own.removeAll { $0.source == source && $0.model == model }
+    if let price, price.valid { own.append(price) }
+    do {
+      try files.write(try files.encode(own), PriceFile.custom)
+      reprice()
+    } catch { priceError = L("Could not save the price") }
+  }
+
+  public func removeImportedPrices() {
+    files.remove(PriceFile.imported)
+    reprice()
+  }
+
+  private func reprice() {
+    needsPricing = true
+    schedule()
+  }
+
   public func erase() async {
     guard !busy else { return }
     authorize(false)
@@ -140,5 +211,26 @@ import Observation
       snapshot = UsageSnapshot()
       error = nil
     } catch { self.error = L("Could not delete the index") }
+  }
+}
+
+/// When to look for new prices: once a day, at once for a model never seen before, and every six
+/// hours while a model still has no price of its own.
+struct PriceSchedule: Codable, Sendable {
+  var automatic = false
+  var attempt: Date?
+  /// Models already looked for, so an unlisted one does not cause a download every few minutes.
+  var asked: Set<String> = []
+
+  mutating func attempted(for models: [String], at now: Date) {
+    attempt = now
+    asked = Set(models)
+  }
+
+  func isDue(missing: [String], updated: Date?, now: Date) -> Bool {
+    let since = attempt.map { now.timeIntervalSince($0) } ?? .infinity
+    if !Set(missing).isSubset(of: asked) { return since >= 600 }
+    if !missing.isEmpty { return since >= 6 * 3_600 }
+    return since >= 3_600 && (updated.map { now.timeIntervalSince($0) } ?? .infinity) >= 24 * 3_600
   }
 }

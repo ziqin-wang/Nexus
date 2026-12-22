@@ -28,6 +28,7 @@ public enum LogSource: Codable, Sendable, Hashable {
     }
 }
 
+/// A named value: a metric an experiment reported, or a parameter it ran with.
 public struct ResearchMetric: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     public var value: String
@@ -37,8 +38,34 @@ public struct ResearchMetric: Codable, Sendable, Hashable, Identifiable {
         self.name = name
         self.value = value
     }
+
+    /// The value as a number when it is one: "0.913", "91.3%", "41k", "3e-4".
+    public var number: Double? {
+        var text = value.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
+        var scale = 1.0
+        if let last = text.last, let s = ["%": 1, "k": 1e3, "K": 1e3, "M": 1e6, "B": 1e9][last] {
+            scale = s
+            text.removeLast()
+        }
+        guard let v = Double(text), v.isFinite else { return nil }
+        return v * scale
+    }
 }
 
+/// What an experiment said about the thing it was meant to test.
+public enum ResearchVerdict: String, Codable, Sendable, CaseIterable, Hashable {
+    case confirmed, rejected, unclear
+
+    public var title: String {
+        switch self {
+        case .confirmed: L("Confirmed")
+        case .rejected: L("Rejected")
+        case .unclear: L("Unclear")
+        }
+    }
+}
+
+/// One experiment. `project` names the project it belongs to.
 public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
     public var id: UUID
     public var name: String
@@ -53,11 +80,17 @@ public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
     public var expectedDuration: TimeInterval?
     public var notes: String
     public var logSource: LogSource
+    /// What was learned. An experiment that ended without one is waiting to be analysed.
     public var resultSummary: String
     public var metrics: [ResearchMetric]
     public var tags: [String]
+    // Added in 1.5; optional so older files keep loading.
+    /// What this experiment is meant to find out.
+    public var purpose: String?
+    public var params: [ResearchMetric]?
+    public var verdict: ResearchVerdict?
 
-    public init(id: UUID = UUID(), name: String, project: String, serverID: UUID? = nil, gpuIndices: [Int] = [], status: ResearchStatus = .planned, createdAt: Date = Date(), startedAt: Date? = nil, endedAt: Date? = nil, expectedDuration: TimeInterval? = nil, notes: String = "", logSource: LogSource = .none, resultSummary: String = "", metrics: [ResearchMetric] = [], tags: [String] = []) {
+    public init(id: UUID = UUID(), name: String, project: String, serverID: UUID? = nil, gpuIndices: [Int] = [], status: ResearchStatus = .planned, createdAt: Date = Date(), startedAt: Date? = nil, endedAt: Date? = nil, expectedDuration: TimeInterval? = nil, notes: String = "", logSource: LogSource = .none, resultSummary: String = "", metrics: [ResearchMetric] = [], tags: [String] = [], purpose: String? = nil, params: [ResearchMetric]? = nil, verdict: ResearchVerdict? = nil) {
         self.id = id
         self.name = name
         self.project = project
@@ -73,6 +106,9 @@ public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
         self.resultSummary = resultSummary
         self.metrics = metrics
         self.tags = tags
+        self.purpose = purpose
+        self.params = params
+        self.verdict = verdict
     }
 
     public func runtime(now: Date) -> TimeInterval? {
@@ -87,12 +123,32 @@ public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
         return min(0.99, rt / expected)
     }
 
+    /// Still marked as running although the expected time is over: it has probably ended.
+    public func isPastEstimate(now: Date) -> Bool {
+        guard status == .running, let expected = expectedDuration, expected > 0, let rt = runtime(now: now) else { return false }
+        return rt >= expected
+    }
+
+    /// Ended, but nothing was written down about it yet.
+    public var needsAnalysis: Bool {
+        (status == .completed || status == .failed) && verdict == nil && resultSummary.isEmpty
+    }
+
+    /// The last time something happened to it.
+    public var lastActivity: Date { [createdAt, startedAt, endedAt].compactMap { $0 }.max() ?? createdAt }
+
+    public func metric(_ name: String) -> ResearchMetric? { metrics.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    public func param(_ name: String) -> ResearchMetric? { params?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+
     public func validated() throws -> ResearchTask {
         var copy = self
         copy.name = try InputValidator.displayName(name, field: "Experiment name", maxLength: 120)
         copy.project = try InputValidator.displayName(project.isEmpty ? "General" : project, field: "Project", maxLength: 60)
         copy.notes = try InputValidator.optionalText(notes, field: "Notes", maxLength: 10_000)
         copy.resultSummary = try InputValidator.optionalText(resultSummary, field: "Result", maxLength: 5_000)
+        let why = try InputValidator.optionalText(purpose ?? "", field: "Purpose", maxLength: 1_000)
+        copy.purpose = why.isEmpty ? nil : why
+        copy.params = params.flatMap { $0.isEmpty ? nil : $0 }
         copy.tags = try tags.map(InputValidator.tag)
         if case .localFile(let p) = logSource { copy.logSource = .localFile(path: try InputValidator.filePath(p)) }
         if case .remoteReference(let r) = logSource { copy.logSource = .remoteReference(try InputValidator.optionalText(r, field: "Log reference", maxLength: 500)) }

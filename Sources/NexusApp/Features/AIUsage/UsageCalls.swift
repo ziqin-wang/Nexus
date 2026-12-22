@@ -26,8 +26,7 @@ struct UsageCalls: View {
         && (query.isEmpty || $0.model.localizedCaseInsensitiveContains(query))
     }
     .sorted(using: sort)
-    Card(padding: 0) {
-      VStack(alignment: .leading, spacing: 0) {
+    VStack(alignment: .leading, spacing: NX.Space.m) {
         FlowLayout(spacing: NX.Space.m) {
           Picker(L("Source"), selection: $source) {
             Text(L("All sources")).tag(LocalSource?.none)
@@ -41,11 +40,9 @@ struct UsageCalls: View {
             .frame(height: 22)
         }
         .font(NX.Font.callout)
-        .padding(NX.Space.l)
-        Divider()
         if rows.isEmpty {
           Text(all.isEmpty ? L("No usage events found. Check access or wait for new records.") : L("No calls match these filters"))
-            .font(NX.Font.callout).foregroundStyle(NX.textSecondary).padding(NX.Space.l)
+            .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
         } else {
           ScrollView(.horizontal) {
           Table(rows, sortOrder: $sort) {
@@ -64,23 +61,21 @@ struct UsageCalls: View {
             TableColumn(L("Output"), value: \.outputSort) { r in count(r.output) }.width(min: 44, ideal: 48)
             TableColumn(L("Cache read"), value: \.cachedSort) { r in count(r.cached, muted: true) }.width(min: 48, ideal: 52)
             TableColumn(L("Cost"), value: \.costSort) { r in
-              Text(r.uncertain ? L("Not counted") : NXFormat.usd(r.cost)).fontWeight(.semibold)
+              Text(r.uncertain ? L("Not counted") : costText(NXFormat.usd(r.cost), estimated: r.estimated)).fontWeight(.semibold)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .width(min: 56, ideal: 60)
-            TableColumn(L("Capture")) { r in CaptureChip(detail: r) }.width(min: 56, ideal: 60)
+            TableColumn(L("Capture")) { r in CaptureChip(detail: r) }.width(min: 64, ideal: 68)
           }
+          .tableStyle(.inset(alternatesRowBackgrounds: false))
+          .scrollContentBackground(.hidden)
           .monospacedDigit()
           .frame(width: max(760, width), height: CGFloat(rows.count) * 26 + 34)
           .scrollDisabled(true)
           }
         }
-      }
     }
-    .background(
-      GeometryReader { g in
-        Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { width = $1 }
-      })
+    .offeredWidth($width)
   }
 
   /// Time only for today, otherwise month, day and time.

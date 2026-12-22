@@ -60,8 +60,8 @@ struct TimeSeriesChart: View {
     }
 
     private var resolvedX: ClosedRange<Date>? {
-        if let xDomain { return xDomain }
         let dates = series.flatMap(\.points).map(\.date)
+        if let xDomain { return xDomain.fitted(to: dates.min()) }
         guard let lo = dates.min(), let hi = dates.max(), hi > lo else { return nil }
         return lo...hi
     }
@@ -81,11 +81,10 @@ struct TimeSeriesChart: View {
                 }
             }
             if series.allSatisfy({ $0.points.count < 2 }) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: NX.Radius.medium).fill(NX.track.opacity(0.5))
-                    Label(L("Collecting data…"), systemImage: "waveform.path.ecg").font(NX.Font.callout).foregroundStyle(NX.textTertiary)
-                }
-                .frame(height: height)
+                Text(L("Collecting data…")).font(NX.Font.callout).foregroundStyle(NX.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .overlay(alignment: .bottom) { Rectangle().fill(NX.hairline).frame(height: 1) }
             } else {
                 chart.frame(height: height)
             }
@@ -98,13 +97,17 @@ struct TimeSeriesChart: View {
                 ForEach(s.points) { p in
                     if showArea && series.count == 1 {
                         AreaMark(x: .value("Time", p.date), yStart: .value("Base", resolvedY.lowerBound), yEnd: .value(s.name, p.value))
-                            .foregroundStyle(LinearGradient(colors: [s.color.opacity(0.22), s.color.opacity(0.01)], startPoint: .top, endPoint: .bottom))
+                            .foregroundStyle(LinearGradient(colors: [s.color.opacity(0.24), s.color.opacity(0.02)], startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.monotone)
                     }
                     LineMark(x: .value("Time", p.date), y: .value(s.name, p.value), series: .value("Series", s.id))
                         .foregroundStyle(s.color)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
                         .interpolationMethod(.monotone)
+                }
+                // Marks "now", so a short or flat line still reads as a live reading.
+                if hoverDate == nil, let last = s.points.last {
+                    PointMark(x: .value("Time", last.date), y: .value(s.name, last.value)).symbolSize(28).foregroundStyle(s.color)
                 }
             }
             if let hoverDate {
@@ -135,8 +138,8 @@ struct TimeSeriesChart: View {
         .chartXAxis {
             if let stride = xStride {
                 AxisMarks(values: .stride(by: stride.component, count: stride.count)) { value in
-                    // The last label is right-aligned to its tick so it never clips at the plot edge.
-                    AxisValueLabel(format: axisDateFormat, anchor: value.index == value.count - 1 ? .topTrailing : .top)
+                    // The outer labels grow inwards, so they never clip at the edges of the plot.
+                    AxisValueLabel(format: axisDateFormat, anchor: value.index == value.count - 1 ? .topTrailing : value.index == 0 ? .topLeading : .top)
                         .font(.system(size: 10)).foregroundStyle(NX.textTertiary)
                 }
             } else {
@@ -176,6 +179,9 @@ struct TimeSeriesChart: View {
         guard let x = resolvedX else { return nil }
         let span = x.upperBound.timeIntervalSince(x.lowerBound)
         switch span {
+        case ..<60: return (.second, 10)
+        case ..<110: return (.second, 20)
+        case ..<200: return (.second, 30)
         case ..<420: return (.minute, 1)
         case ..<1_200: return (.minute, 5)
         case ..<4_500: return (.minute, 15)
@@ -186,10 +192,7 @@ struct TimeSeriesChart: View {
     }
 
     private var axisDateFormat: Date.FormatStyle {
-        guard let x = resolvedX else { return .nxDateTime.hour().minute() }
-        let span = x.upperBound.timeIntervalSince(x.lowerBound)
-        if span > 86_400 * 2 { return .nxDateTime.month(.abbreviated).day() }
-        return .nxDateTime.hour().minute()
+        resolvedX.map(TimeAxis.format) ?? .nxDateTime.hour().minute()
     }
 
     private func tooltip(for date: Date) -> some View {
@@ -220,41 +223,6 @@ private struct OptionalXDomain: ViewModifier {
     }
 }
 
-/// Compact trend line without axes, for tiles and table rows.
-struct Sparkline: View {
-    var points: [MetricPoint]
-    var color: Color = NX.accent
-    var domain: ClosedRange<Double>? = nil
-    var height: CGFloat = 28
-    var fill = true
-
-    var body: some View {
-        Group {
-            if points.count >= 2 {
-                Chart(points) { p in
-                    if fill {
-                        AreaMark(x: .value("t", p.date), yStart: .value("b", domain?.lowerBound ?? 0), yEnd: .value("v", p.value))
-                            .foregroundStyle(LinearGradient(colors: [color.opacity(0.2), color.opacity(0)], startPoint: .top, endPoint: .bottom))
-                            .interpolationMethod(.monotone)
-                    }
-                    LineMark(x: .value("t", p.date), y: .value("v", p.value))
-                        .foregroundStyle(color)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                        .interpolationMethod(.monotone)
-                }
-                .chartXAxis(.hidden)
-                .chartYAxis(.hidden)
-                .chartLegend(.hidden)
-                .chartYScale(domain: domain ?? (0...max(1, (points.map(\.value).max() ?? 1) * 1.1)))
-            } else {
-                Rectangle().fill(.clear)
-            }
-        }
-        .frame(height: height)
-        .accessibilityHidden(true)
-    }
-}
-
 /// Stat line under charts: current / average / peak.
 struct SeriesStatsRow: View {
     var stats: SeriesStatistics
@@ -275,5 +243,7 @@ struct SeriesStatsRow: View {
             Text(label).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             Text(v.map(style.format) ?? "—").font(NX.Font.captionMedium).monospacedDigit()
         }
+        .lineLimit(1)
+        .fixedSize()
     }
 }

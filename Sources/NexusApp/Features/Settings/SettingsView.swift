@@ -21,6 +21,7 @@ struct SettingsView: View {
     var embedded: Bool
     @Environment(AppContainer.self) private var container
     @State private var tab: SettingsTab = .general
+    @State private var roomy = true
 
     var body: some View {
         if embedded {
@@ -33,14 +34,16 @@ struct SettingsView: View {
                 .navigationTitle(L("Settings"))
                 .toolbar {
                     ToolbarItem(placement: .principal) {
-                        Picker(L("Section"), selection: $tab) {
+                        // Six segments need room; a narrow window gets a menu instead of an overflow arrow.
+                        let picker = Picker(L("Section"), selection: $tab) {
                             ForEach(SettingsTab.allCases) { Text(L($0.rawValue)).tag($0) }
                         }
-                        .pickerStyle(.segmented)
                         .labelsHidden()
                         .fixedSize()
+                        if roomy { picker.pickerStyle(.segmented) } else { picker.pickerStyle(.menu) }
                     }
                 }
+                .onGeometryChange(for: Bool.self) { $0.size.width >= 840 } action: { roomy = $0 }
         } else {
             // Standalone ⌘, window: the standard macOS settings tab bar.
             TabView(selection: $tab) {

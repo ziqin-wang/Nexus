@@ -48,7 +48,7 @@ public final class Workspace {
         // AI usage and subscriptions are personal records: never seeded, in either mode.
         subscriptions.load(seed: nil)
         ai.load(seedRecords: nil, seedQuotas: nil)
-        research.load(seed: seed ? SeedData.research(now: now) : nil)
+        research.load(seed: seed ? SeedData.research(now: now) : nil, projects: seed ? SeedData.researchProjects(now: now) : nil)
         if seed { migrateSimulationSeed() }
         await events.load()
     }
@@ -74,6 +74,7 @@ public final class Workspace {
         if modules.isEnabled(.servers) { servers.start() }
         if modules.isEnabled(.network) { network.start() }
         if modules.isEnabled(.subscriptions) { subscriptions.checkReminders() }
+        if modules.isEnabled(.research) { research.checkReminders() }
     }
 
     func stop() {
@@ -113,15 +114,23 @@ public final class AppContainer {
     @ObservationIgnored private weak var launcher: TerminalLauncher?
     @ObservationIgnored private let clock: NexusClock
     @ObservationIgnored private let inMemoryHistory: Bool
+    /// Development runs: only fictional data, and no way into Live mode.
+    public let isolated: Bool
     @ObservationIgnored private let maintenance = RepeatingTask()
     @ObservationIgnored private var lastPrune: Date = .distantPast
     @ObservationIgnored private var lastReminderCheck: Date = .distantPast
 
     public init(directory: DataDirectory, dispatcher: NotificationDispatcher = NullNotificationDispatcher(), launcher: TerminalLauncher? = nil,
-                secrets: SecretStore, localProvider: LocalMetricsProvider = SystemMetricsSampler(), clock: NexusClock = SystemClock(),
-                inMemoryHistory: Bool = false) {
+                secrets: SecretStore, localProvider: @autoclosure () -> LocalMetricsProvider = SystemMetricsSampler(), clock: NexusClock = SystemClock(),
+                inMemoryHistory: Bool = false, isolated: Bool = false) {
         try? directory.prepare([.simulation])
-        usage = LocalUsageStore(directory: directory.root.appendingPathComponent("Usage"))
+        let usageFolder = directory.root.appendingPathComponent("Usage")
+        // Isolated: the folders of real logs are not even known; only samples inside its own data folder.
+        let samples = directory.root.appendingPathComponent("SampleLogs")
+        usage = LocalUsageStore(directory: usageFolder, index: isolated ? UsageIndex(directory: usageFolder, roots: [
+            .claude: samples.appendingPathComponent("claude"), .codex: samples.appendingPathComponent("codex")]) : nil,
+            prices: isolated ? SamplePriceDownload(file: directory.root.appendingPathComponent("SamplePrices.json")) : PublicPriceDownload())
+        self.isolated = isolated
         self.directory = directory
         self.dispatcher = dispatcher
         self.launcher = launcher
@@ -132,6 +141,7 @@ public final class AppContainer {
         self.writer = writer
         let settingsStore = SettingsStore(directory: directory, writer: writer)
         self.settingsStore = settingsStore
+        if isolated { settingsStore.update { $0.mode = .simulation } }
         let mode = settingsStore.settings.mode
         let gate = LiveAccessGate(mode: mode)
         self.gate = gate
@@ -142,7 +152,7 @@ public final class AppContainer {
                            launcher: launcher, clock: clock, inMemoryHistory: inMemoryHistory, settings: settingsProvider)
         workspace = ws
         var postLocal: (@MainActor (EventDraft) -> Void)?
-        local = LocalMonitorStore(provider: localProvider, history: localHistory, settings: settingsProvider, post: { postLocal?($0) })
+        local = LocalMonitorStore(provider: isolated ? SimulatedLocalMetrics() : localProvider(), history: localHistory, settings: settingsProvider, post: { postLocal?($0) })
         postLocal = { [weak self] draft in self?.workspace.events.post(draft) }
     }
 
@@ -176,9 +186,10 @@ public final class AppContainer {
             await localHistory.prune(retention: retention, now: now)
             await workspace.history.prune(retention: retention, now: now)
         }
-        if now.timeIntervalSince(lastReminderCheck) > 3_600, settings.isEnabled(.subscriptions) {
+        if now.timeIntervalSince(lastReminderCheck) > 3_600 {
             lastReminderCheck = now
-            workspace.subscriptions.checkReminders()
+            if settings.isEnabled(.subscriptions) { workspace.subscriptions.checkReminders() }
+            if settings.isEnabled(.research) { workspace.research.checkReminders() }
         }
         if settings.isEnabled(.research) { workspace.research.advanceSimulation() }
     }
@@ -218,7 +229,7 @@ public final class AppContainer {
     /// Switches workspaces. Live mode requires `confirmed == true` (the UI shows a disclosure first).
     public func switchMode(to mode: AppMode, confirmed: Bool) async throws {
         guard mode != workspace.mode else { return }
-        if mode == .live && !confirmed { throw LiveAccessDenied(capability: .remoteMonitoring) }
+        if mode == .live && (!confirmed || isolated) { throw LiveAccessDenied(capability: .remoteMonitoring) }
         isSwitchingMode = true
         defer { isSwitchingMode = false }
         workspace.stop()
@@ -246,7 +257,7 @@ public final class AppContainer {
         workspace.stop()
         await writer.flush()
         let ws = directory.workspace(.simulation)
-        for name in ["servers.json", "ssh-hosts.json", "research.json"] {
+        for name in ["servers.json", "ssh-hosts.json", "research.json", "research-projects.json"] {
             try? FileManager.default.removeItem(at: ws.appendingPathComponent(name))
         }
         await workspace.history.eraseAll()
@@ -269,7 +280,7 @@ public final class AppContainer {
         let w = workspace
         let bundle = ConfigBundle(exportedAt: clock.now, includesConnectionDetails: true, servers: w.servers.servers, sshHosts: w.ssh.hosts,
                                   subscriptions: w.subscriptions.subscriptions,
-                                  research: w.research.tasks, aiRecords: w.ai.records, aiQuotas: w.ai.quotas)
+                                  research: w.research.tasks, researchProjects: w.research.projects, aiRecords: w.ai.records, aiQuotas: w.ai.quotas)
         return try ConfigBundle.encoder().encode(includeConnectionDetails ? bundle : bundle.redactingConnectionDetails())
     }
 
@@ -280,17 +291,19 @@ public final class AppContainer {
         let w = workspace
         func unique<T:Identifiable>(_ items:[T]) -> Bool { Set(items.map(\.id)).count == items.count }
         guard bundle.includesConnectionDetails, unique(bundle.servers), unique(bundle.sshHosts),
-              unique(bundle.subscriptions), unique(bundle.research), unique(bundle.aiRecords), unique(bundle.aiQuotas)
+              unique(bundle.subscriptions), unique(bundle.research), unique(bundle.researchProjects ?? []), unique(bundle.aiRecords), unique(bundle.aiQuotas)
               else { throw ValidationError.invalidPath }
         let servers = try bundle.servers.map { try $0.validated() }
         let hosts = try bundle.sshHosts.map { try $0.validated() }
         let subs = try bundle.subscriptions.map { try $0.validated() }
         let research = try bundle.research.map { try $0.validated() }
+        let projects = try (bundle.researchProjects ?? []).map { try $0.validated() }
+        guard Set(projects.map { $0.name.lowercased() }).count == projects.count else { throw ResearchError.duplicateName }
         let records = try bundle.aiRecords.map { try $0.validated() }
         w.servers.replaceAll(servers)
         w.ssh.replaceAll(hosts)
         w.subscriptions.replaceAll(subs)
-        w.research.replaceAll(research)
+        w.research.replaceAll(research, projects: projects)
         w.ai.replaceAll(records: records, quotas: bundle.aiQuotas)
         if started { w.start(modules: settings) }
     }
@@ -369,8 +382,8 @@ public final class AppContainer {
         if s.isEnabled(.subscriptions) {
             for u in w.subscriptions.upcoming(days: 3) {
                 items.append(Attention(id: "sub-\(u.id)", kind: .subscription, severity: .info,
-                                       title: u.daysAway == 0 ? L("%@ renews today", u.subscription.name) : L("%@ renews in %@ days", u.subscription.name, u.daysAway),
-                                       detail: NXFormat.currency(u.subscription.price, code: u.subscription.currency), module: .subscriptions))
+                                       title: SubscriptionStore.reminder(u.subscription, trial: u.subscription.status(now: clock.now) == .trial, days: u.daysAway).resolved,
+                                       detail: NXFormat.currency(u.subscription.myPrice, code: u.subscription.currency), module: .subscriptions))
             }
         }
         if let snap = local.latest {

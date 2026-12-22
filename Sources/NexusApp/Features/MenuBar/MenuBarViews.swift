@@ -55,29 +55,42 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             HStack(spacing: 8) {
-                gauge(L("CPU"), snap?.cpu.value?.total, NX.series(0), detail: snap.map { L("%@ cores", $0.system.logicalCores) })
-                gauge(L("Memory"), snap?.memory.value?.usedFraction, NX.series(2), detail: snap?.memory.value?.pressure.title)
-                gauge(L("Disk"), snap?.disk.value?.usedFraction, NX.series(6), detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) })
-                gauge(L("Battery"), snap?.battery.value?.level, NX.good, detail: snap?.battery.value?.state.title)
+                gauge(L("CPU"), snap?.cpu.value?.total, Tone.load(snap?.cpu.value?.total, warn: 0.85), detail: snap.map { L("%@ cores", $0.system.logicalCores) })
+                gauge(L("Memory"), snap?.memory.value?.usedFraction, Tone.load(snap?.memory.value?.usedFraction, warn: 0.9), detail: snap?.memory.value?.pressure.title)
+                gauge(L("Disk"), snap?.disk.value?.usedFraction, Tone.load(snap?.disk.value?.usedFraction, warn: 0.85), detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) })
+                gauge(L("Battery"), snap?.battery.value?.level, NX.data, detail: snap?.battery.value?.state.title)
             }
             Divider()
             row(symbol: "server.rack", title: L("Servers"), value: "\(w.servers.onlineCount)/\(w.servers.monitored.count)",
                 detail: w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
-                tone: w.servers.offlineCount > 0 ? .critical : .good, module: .servers)
+                tone: w.servers.offlineCount > 0 ? .critical : nil, module: .servers)
             row(symbol: "square.grid.3x3.fill", title: L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—",
                 detail: gpu.total > 0 ? L("busy · %@ idle · avg %@%", gpu.idle, Int(gpu.averageUtilization ?? 0)) : L("none reporting"),
-                tone: .info, module: .servers)
+                tone: nil, module: .servers)
             if container.settings.isEnabled(.network) {
                 row(symbol: net.overview.symbol, title: L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? "",
-                    detail: net.verdict.title, tone: net.verdict.level.tone, module: .network)
+                    detail: net.verdict.title, tone: [.warning, .critical].contains(net.verdict.level.tone) ? net.verdict.level.tone : nil, module: .network)
             }
             if container.settings.isEnabled(.aiUsage) && container.usage.enabled {
                 Divider()
                 AIUsageMenuSection { open(.aiUsage) }
             }
+            let due = w.research.agenda().today
+            if !due.isEmpty {
+                Divider()
+                Text(L("To Do Today")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
+                ForEach(due.prefix(3)) { item in
+                    HStack(spacing: 6) {
+                        CheckCircle(isOn: !item.todo.isOpen, label: item.todo.title) { w.research.toggleTodo(item.todo.id, in: item.project.id) }
+                        Text(item.todo.title).font(NX.Font.callout).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(item.project.name).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+                    }
+                }
+            }
             if !w.research.running.isEmpty {
                 Divider()
-                Text(L("RUNNING EXPERIMENTS")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                Text(L("Running experiments")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
                 ForEach(w.research.running.prefix(3)) { t in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
@@ -85,27 +98,28 @@ struct MenuBarPanel: View {
                             Spacer()
                             Text(NXFormat.duration(t.runtime(now: .now))).font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit()
                         }
-                        MeterBar(fraction: t.estimatedProgress(now: .now), color: NX.accent, height: 3)
+                        MeterBar(fraction: t.estimatedProgress(now: .now), height: 3)
                     }
                 }
             }
             let upcoming = w.subscriptions.upcoming(days: 7)
             if !upcoming.isEmpty {
                 Divider()
-                Text(L("RENEWING THIS WEEK")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                Text(L("Renewing this week")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
                 ForEach(upcoming.prefix(3)) { u in
-                    HStack {
-                        Image(systemName: u.subscription.symbol).foregroundStyle(NX.tint(u.subscription.tint)).frame(width: 16)
+                    HStack(spacing: 8) {
+                        Monogram(name: u.subscription.name, color: u.subscription.color, size: 18)
                         Text(u.subscription.name).font(NX.Font.callout).lineLimit(1)
-                        Spacer()
-                        Text(u.daysAway == 0 ? L("today") : L("in %@ days", u.daysAway)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                        Spacer(minLength: 4)
+                        Text(NXFormat.due(u.date)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                        Text(NXFormat.currency(u.subscription.myPrice, code: u.subscription.currency)).font(NX.Font.callout).monospacedDigit()
                     }
                 }
             }
             let alerts = w.events.unread(minimum: .warning).prefix(3)
             if !alerts.isEmpty {
                 Divider()
-                Text(L("UNREAD ALERTS")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                Text(L("Unread alerts")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
                 ForEach(Array(alerts)) { e in
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: Tone(e.severity).symbol).foregroundStyle(Tone(e.severity).color).font(.system(size: 11))
@@ -140,8 +154,8 @@ struct MenuBarPanel: View {
 
     private func gauge(_ title: String, _ value: Double?, _ color: Color, detail: String?) -> some View {
         VStack(spacing: 4) {
-            RingGauge(fraction: value, color: color, lineWidth: 5) {
-                Text(value.map { "\(Int(($0 * 100).rounded()))" } ?? "–").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+            RingGauge(fraction: value, color: color, lineWidth: 4) {
+                Text(value.map { "\(Int(($0 * 100).rounded()))" } ?? "–").font(.system(size: 13, weight: .medium)).monospacedDigit()
             }
             .frame(width: 48, height: 48)
             Text(title).font(NX.Font.captionMedium)
@@ -152,13 +166,13 @@ struct MenuBarPanel: View {
         .accessibilityLabel("\(title) \(value.map { NXFormat.percent($0) } ?? "—")")
     }
 
-    private func row(symbol: String, title: String, value: String, detail: String, tone: Tone, module: AppModule) -> some View {
+    private func row(symbol: String, title: String, value: String, detail: String, tone: Tone?, module: AppModule) -> some View {
         Button { open(module) } label: {
             HStack(spacing: 8) {
                 Image(systemName: symbol).frame(width: 18).foregroundStyle(NX.textSecondary)
                 Text(title).font(NX.Font.callout)
                 Spacer()
-                Image(systemName: tone.symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(tone.color)
+                if let tone { Image(systemName: tone.symbol).font(.system(size: 10)).foregroundStyle(tone.color) }
                 Text(value).font(NX.Font.bodyMedium).monospacedDigit()
                 Text(detail).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
             }
@@ -204,7 +218,7 @@ struct AIUsageMenuSection: View {
         let total = d.totals.cost.doubleValue
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(L("AI USAGE TODAY")).font(.system(size: 9.5, weight: .semibold)).tracking(0.4).foregroundStyle(NX.textTertiary)
+                Text(L("AI usage today")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
                 Spacer()
                 if usage.watching {
                     HStack(spacing: 4) {

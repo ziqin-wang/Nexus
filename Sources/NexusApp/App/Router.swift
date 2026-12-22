@@ -7,10 +7,12 @@ final class Router {
     var module: AppModule = .dashboard
     var selectedServer: UUID?
     var selectedHost: UUID?
-    var selectedTask: UUID?
-    var selectedSubscription: UUID?
+    let research = ResearchPageState()
+    let subscriptions = SubscriptionPageState()
     var showPalette = false
     var showCustomizeDashboard = false
+    /// Whether the sidebar is on screen; it already says which mode is active.
+    var sidebarVisible = true
     /// Incremented to ask the current page to create a new item (⌘N).
     var newItemRequest = 0
     var refreshRequest = 0
@@ -30,32 +32,62 @@ final class Router {
         module = .network
     }
 
+    func openTask(_ task: ResearchTask, in store: ResearchStore) {
+        research.scope = store.project(named: task.project).map { .project($0.id) } ?? .experiments
+        research.selection = task.id
+        module = .research
+    }
+
+    func openProject(_ id: UUID) {
+        research.scope = .project(id)
+        research.selection = nil
+        module = .research
+    }
+
+    func openSubscription(_ id: UUID) {
+        subscriptions.view = .list
+        subscriptions.selection = id
+        module = .subscriptions
+    }
+
     func openServer(_ id: UUID) {
         selectedServer = id
         module = .servers
     }
 }
 
-/// Lightweight transient confirmations ("Copied", "Saved").
+/// Lightweight transient confirmations ("Copied", "Deleted · Undo").
 @MainActor
 @Observable
 final class ToastCenter {
-    struct Toast: Identifiable, Equatable {
+    struct Toast: Identifiable {
         let id = UUID()
         var tone: Tone
         var text: String
+        var undo: (@MainActor () -> Void)?
     }
 
     private(set) var current: Toast?
     private var dismissTask: Task<Void, Never>?
 
-    func show(_ text: String, tone: Tone = .good) {
-        current = Toast(tone: tone, text: text)
+    /// With `undo` the toast stays longer and offers to take the action back.
+    func show(_ text: String, tone: Tone = .good, undo: (@MainActor () -> Void)? = nil) {
+        current = Toast(tone: tone, text: text, undo: undo)
         dismissTask?.cancel()
         dismissTask = Task { [weak self] in
-            guard await Task.pause(seconds: 2.4) else { return }
+            guard await Task.pause(seconds: undo == nil ? 2.4 : 8) else { return }
             self?.current = nil
         }
+    }
+
+    func dismiss() {
+        dismissTask?.cancel()
+        current = nil
+    }
+
+    /// Reports a thrown error in words.
+    func fail(_ error: Error) {
+        show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, tone: .warning)
     }
 }
 
@@ -64,23 +96,30 @@ struct ToastOverlay: View {
 
     var body: some View {
         VStack {
-            Spacer()
             if let t = toasts.current {
                 HStack(spacing: 8) {
                     Image(systemName: t.tone.symbol).foregroundStyle(t.tone.color)
-                    Text(t.text).font(NX.Font.bodyMedium)
+                    Text(t.text).font(NX.Font.bodyMedium).lineLimit(2)
+                    if let undo = t.undo {
+                        Button(L("Undo")) {
+                            undo()
+                            toasts.dismiss()
+                        }
+                        .buttonStyle(.quiet(NX.accent))
+                        .keyboardShortcut("z", modifiers: .command)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.leading, 14)
+                .padding(.trailing, t.undo == nil ? 14 : 6)
+                .padding(.vertical, t.undo == nil ? 9 : 6)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(NX.hairline))
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .id(t.id)
             }
         }
-        .padding(.bottom, 22)
-        .animation(.spring(duration: 0.35), value: toasts.current)
-        .allowsHitTesting(false)
+        .padding(.bottom, 20)
+        .animation(.spring(duration: 0.3), value: toasts.current?.id)
     }
 }

@@ -1,13 +1,14 @@
 import Foundation
 
+/// One price table: the file shipped with the app, or one the user imported.
 public struct PriceRegistry: Codable, Sendable {
-  struct Rates: Codable, Sendable {
+  struct Rates: Codable, Sendable, Equatable {
     let input, output, cached, shortWrite, longWrite: Decimal
     var valid: Bool {
       [input, output, cached, shortWrite, longWrite].allSatisfy { $0 >= 0 && $0 < 1_000_000 }
     }
   }
-  struct Entry: Codable, Sendable {
+  struct Entry: Codable, Sendable, Equatable {
     let provider: LocalSource
     let model, displayName, source, effective, verified, conditions: String
     let unit: String
@@ -40,33 +41,5 @@ public struct PriceRegistry: Codable, Sendable {
         ?? Bundle.module.url(forResource: "Prices", withExtension: "json")
     else { throw UsageFailure.invalidPrices }
     return try decode(Data(contentsOf: url))
-  }
-
-  func cost(_ event: UsageEvent) -> Decimal? {
-    let c = event.counts
-    guard event.reliable,
-      let row = entries.first(where: { $0.provider == event.source && $0.model == event.model }),
-      let input = c.input, let output = c.output, let read = c.cached,
-      let total = c.total
-    else { return nil }
-    let write: Int
-    if let w = c.write { write = w } else { return nil }
-    let plain = event.source == .claude ? input : input - read - write
-    let context = plain + read + write
-    guard plain >= 0, total == context + output else { return nil }
-    let rates: Rates
-    if let limit = row.threshold, context > limit {
-      guard let extended = row.extended else { return nil }
-      rates = extended
-    } else {
-      rates = row.standard
-    }
-    var price =
-      Decimal(plain) * rates.input + Decimal(read) * rates.cached + Decimal(output) * rates.output
-    if write > 0 {
-      guard let s = event.shortWrite, let l = event.longWrite, s + l == write else { return nil }
-      price += Decimal(s) * rates.shortWrite + Decimal(l) * rates.longWrite
-    }
-    return price / 1_000_000
   }
 }

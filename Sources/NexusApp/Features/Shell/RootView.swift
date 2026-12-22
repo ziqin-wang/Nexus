@@ -10,20 +10,29 @@ struct RootView: View {
         @Bindable var router = router
         NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 300)
+                .navigationSplitViewColumnWidth(min: 188, ideal: 208, max: 280)
         } detail: {
             ModuleHost(module: router.module)
                 .id(container.workspace.mode)
         }
-        .frame(minWidth: 980, minHeight: 640)
-        .overlay { ToastOverlay() }
+        .frame(minWidth: 900, minHeight: 600)
+        .overlay(alignment: .bottom) { ToastOverlay() }
         .overlay {
             if router.showPalette {
                 CommandPalette(isPresented: $router.showPalette)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
+        .overlay {
+            if router.research.capture != nil {
+                QuickCapture()
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
         .animation(.easeOut(duration: 0.14), value: router.showPalette)
+        .animation(.easeOut(duration: 0.14), value: router.research.capture == nil)
+        .tint(NX.accent)
+        .onChange(of: columns) { _, now in router.sidebarVisible = now != .detailOnly }
         .environment(\.locale, container.settings.language.locale)
         .onChange(of: container.settings.appearance) { _, new in AppearanceController.apply(new) }
         .onAppear { ActivityMonitor.shared.monitor?.evaluate() }
@@ -75,13 +84,14 @@ struct ModuleDisabledView: View {
     }
 }
 
-/// Page header shared by modules: native title plus a simulation badge in the toolbar.
+/// Says that the data is fictional while the sidebar, which normally says so, is hidden.
 struct ModeToolbarBadge: ToolbarContent {
     @Environment(AppContainer.self) private var container
+    @Environment(Router.self) private var router
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            if container.mode == .simulation {
+            if container.mode == .simulation, !router.sidebarVisible {
                 SimulatedBadge()
             }
         }

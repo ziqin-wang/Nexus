@@ -13,10 +13,12 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
     public var sshHosts: [SSHHost]
     public var subscriptions: [Subscription]
     public var research: [ResearchTask]
+    /// Absent in bundles written before 1.5; projects are then rebuilt from the experiments.
+    public var researchProjects: [ResearchProject]?
     public var aiRecords: [AIUsageRecord]
     public var aiQuotas: [AIQuota]
 
-    public init(exportedAt: Date, includesConnectionDetails: Bool, servers: [ServerConfig], sshHosts: [SSHHost], subscriptions: [Subscription], research: [ResearchTask], aiRecords: [AIUsageRecord], aiQuotas: [AIQuota]) {
+    public init(exportedAt: Date, includesConnectionDetails: Bool, servers: [ServerConfig], sshHosts: [SSHHost], subscriptions: [Subscription], research: [ResearchTask], researchProjects: [ResearchProject]? = nil, aiRecords: [AIUsageRecord], aiQuotas: [AIQuota]) {
         self.format = "nexus.config.v1"
         self.exportedAt = exportedAt
         self.includesConnectionDetails = includesConnectionDetails
@@ -24,6 +26,7 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
         self.sshHosts = sshHosts
         self.subscriptions = subscriptions
         self.research = research
+        self.researchProjects = researchProjects
         self.aiRecords = aiRecords
         self.aiQuotas = aiQuotas
     }
@@ -65,11 +68,15 @@ public struct ConfigBundle: Codable, Sendable, Equatable {
             t.resultSummary = ""
             t.tags = []
             t.metrics = []
+            t.params = nil
+            t.purpose = nil
             t.name = Self.redacted
             t.project = Self.redacted
             return t
         }
-        b.subscriptions = subscriptions.map { var s = $0; s.paymentNote = ""; s.notes = ""; return s }
+        // Projects are free text from end to end: nothing useful is left once it is removed.
+        b.researchProjects = nil
+        b.subscriptions = subscriptions.map { var s = $0; s.paymentNote = ""; s.notes = ""; s.account = nil; s.url = nil; return s }
         b.aiRecords = aiRecords.map { var r = $0; r.note = ""; return r }
         return b
     }

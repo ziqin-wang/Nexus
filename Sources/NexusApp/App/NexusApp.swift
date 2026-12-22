@@ -57,10 +57,18 @@ final class AppServices {
 
     init() {
         let directory = AppServices.resolveDataDirectory()
-        container = AppContainer(directory: directory, dispatcher: UserNotificationDispatcher(), launcher: launcher,
-                                 secrets: KeychainSecretStore(service: "local.nexus.NEXUS"))
+        if AppServices.isolated {
+            container = AppContainer(directory: directory, secrets: InMemorySecretStore(), isolated: true)
+        } else {
+            container = AppContainer(directory: directory, dispatcher: UserNotificationDispatcher(), launcher: launcher,
+                                     secrets: KeychainSecretStore(service: "local.nexus.NEXUS"))
+        }
         activity = ActivityMonitor()
     }
+
+    /// Development copies carry their own bundle identifier and never see real data: fictional
+    /// metrics, no Keychain, no notifications, no Terminal, no Live mode.
+    static let isolated = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true || CommandLine.arguments.contains("--isolated")
 
     /// `--data-dir <absolute path>` isolates development runs; the shipped app uses Application Support.
     static func resolveDataDirectory() -> DataDirectory {
@@ -68,7 +76,7 @@ final class AppServices {
         if let i = args.firstIndex(of: "--data-dir"), args.indices.contains(i + 1), args[i + 1].hasPrefix("/") {
             return DataDirectory(root: URL(fileURLWithPath: args[i + 1], isDirectory: true))
         }
-        if let standard = try? DataDirectory.standard() { return standard }
+        if !isolated, let standard = try? DataDirectory.standard() { return standard }
         return DataDirectory(root: FileManager.default.temporaryDirectory.appendingPathComponent("NEXUS", isDirectory: true))
     }
 }
