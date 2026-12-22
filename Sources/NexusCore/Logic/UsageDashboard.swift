@@ -110,7 +110,10 @@ public struct UsageDashboard: Sendable {
   /// First and last day of the period (start of day), or today for `.today`.
   public let first: Date, last: Date
   public let totals: UsageTotals
-  /// The comparable earlier period: the same span before it, or yesterday up to this time of day.
+  /// The finished part of the period: whole days, or whole hours of today. The running day or hour
+  /// would always look low against a complete one.
+  public let finished: UsageTotals
+  /// The same number of days or hours in the period before.
   public let previous: UsageTotals
   public let bySource: [LocalSource: UsageTotals]
   public let byOrigin: [UsageOrigin: Int]
@@ -132,40 +135,43 @@ public struct UsageDashboard: Sendable {
       calendar.date(byAdding: .day, value: offset, to: base)!
     }
     let first: Date
-    var previousSpan: (Date, Date)?
+    /// First day of the period before, and how many days are held against each other.
+    var before: Date?, days = 0
     switch range {
     case .today:
       first = today
     case .week:
       first = day(-6)
-      previousSpan = (day(-13), day(-7))
+      (before, days) = (day(-13), 6)
     case .days30:
       first = day(-29)
-      previousSpan = (day(-59), day(-30))
+      (before, days) = (day(-59), 29)
     case .month:
       first = calendar.dateInterval(of: .month, for: today)!.start
       let earlier = calendar.date(byAdding: .month, value: -1, to: first)!
       let elapsed = calendar.dateComponents([.day], from: first, to: today).day ?? 0
-      let end = min(day(elapsed, from: earlier), day(-1, from: first))
-      previousSpan = (earlier, end)
+      // The month before may be shorter.
+      (before, days) = (earlier, min(elapsed, calendar.dateComponents([.day], from: earlier, to: first).day ?? 0))
     }
     self.first = first
     last = today
 
     let included = { (b: UsageBucket) in source == nil || b.source == source }
     let daily = snapshot.buckets.filter(included)
-    var totals = UsageTotals(), previous = UsageTotals()
+    var totals = UsageTotals(), previous = UsageTotals(), finished = UsageTotals()
+    let finishedEnd = day(days, from: first), beforeEnd = before.map { day(days, from: $0) }
     var bySource = [LocalSource: UsageTotals](), byOrigin = [UsageOrigin: Int]()
     var models = [String: UsageModelRow]()
     for b in daily {
       if b.day >= first && b.day <= today {
         totals.add(b)
+        if before != nil, b.day < finishedEnd { finished.add(b) }
         bySource[b.source, default: UsageTotals()].add(b)
         byOrigin[b.origin, default: 0] += b.requests
         let key = b.source.rawValue + "/" + b.model
         models[key, default: UsageModelRow(source: b.source, model: b.model, totals: UsageTotals())]
           .totals.add(b)
-      } else if let (a, z) = previousSpan, b.day >= a && b.day <= z {
+      } else if let before, let beforeEnd, b.day >= before && b.day < beforeEnd {
         previous.add(b)
       }
     }
@@ -174,13 +180,15 @@ public struct UsageDashboard: Sendable {
       "\(start.timeIntervalSince1970)/\(source.rawValue)"
     }
     if range == .today {
-      // Yesterday up to the same time of day, from hourly buckets.
+      // Yesterday up to the same hour, from hourly buckets.
       let yesterday = day(-1)
-      let cutoff = calendar.date(byAdding: .day, value: -1, to: now)!
+      let hour = calendar.dateInterval(of: .hour, for: now)!.start
+      let cutoff = calendar.date(byAdding: .day, value: -1, to: hour)!
       for b in snapshot.hourly.filter(included) {
         if b.day >= today {
           slotTotals[slotKey(b.day, b.source), default: UsageTotals()].add(b)
-        } else if b.day >= yesterday && b.day <= cutoff {
+          if b.day < hour { finished.add(b) }
+        } else if b.day >= yesterday && b.day < cutoff {
           previous.add(b)
         }
       }
@@ -194,6 +202,7 @@ public struct UsageDashboard: Sendable {
     }
     self.totals = totals
     self.previous = previous
+    self.finished = finished
     self.bySource = bySource
     self.byOrigin = byOrigin
     self.models = models.values.sorted { $0.totals.cost > $1.totals.cost }
@@ -202,10 +211,11 @@ public struct UsageDashboard: Sendable {
 
   public var sources: [LocalSource] { source.map { [$0] } ?? LocalSource.allCases }
 
-  /// Relative change of cost against the previous period; nil without a previous figure.
+  /// Relative change of cost against the previous period, finished days or hours only; nil without a
+  /// previous figure.
   public var costChange: Double? {
-    guard range != .today || previous.requests > 0, previous.cost > 0 else { return nil }
-    return ((totals.cost - previous.cost) / previous.cost).doubleValue
+    guard previous.cost > 0 else { return nil }
+    return ((finished.cost - previous.cost) / previous.cost).doubleValue
   }
 
   /// Totals of one chart slot for one tool.

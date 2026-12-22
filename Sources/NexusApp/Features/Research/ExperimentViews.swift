@@ -211,7 +211,9 @@ struct ExperimentTable: View {
         switch sort {
         case .name: return by { $0.name.lowercased() }
         case .param(let n): return mixed { $0.param(n) }
-        case .metric(let n): return mixed { $0.metric(n) }
+        case .metric(let n):
+            if let comparison, tasks.contains(where: { comparison.number($0, n) != nil }) { return by { comparison.number($0, n) } }
+            return mixed { $0.metric(n) }
         case .server: return by { container.workspace.servers.server($0.serverID)?.name }
         case .runtime: return by { $0.runtime(now: .now) }
         case .started: return by { $0.startedAt }

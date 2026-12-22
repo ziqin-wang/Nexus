@@ -13,7 +13,7 @@ struct SubscriptionInspector: View {
     private var s: Subscription { subscription }
 
     var body: some View {
-        let status = s.status(now: .now)
+        let status = s.status(now: container.now)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header(status)
@@ -64,7 +64,7 @@ struct SubscriptionInspector: View {
     }
 
     private func sentence(_ status: SubscriptionStatus) -> String {
-        let next = SubscriptionMath.nextRenewal(s, now: .now), price = NXFormat.currency(s.myPrice, code: s.currency)
+        let next = SubscriptionMath.nextRenewal(s, now: container.now), price = NXFormat.currency(s.myPrice, code: s.currency)
         switch status {
         case .active: return s.autoRenew ? L("%@ on %@", price, NXFormat.due(next)) : L("expires %@", NXFormat.due(next))
         case .trial: return L("free until %@", NXFormat.due(next))
@@ -100,8 +100,8 @@ struct SubscriptionInspector: View {
     // MARK: Money
 
     private var money: some View {
-        let charged = SubscriptionMath.charges(s, from: .distantPast, to: Calendar.current.startOfDay(for: .now).addingTimeInterval(1), now: .now).filter { !$0.isExpiry }
-        let paid = Dictionary(grouping: charged, by: \.currency).map { NXFormat.currency($0.value.map(\.amount).reduce(0, +), code: $0.key) }.sorted().joined(separator: " + ")
+        let payments = SubscriptionMath.paidSoFar(s, now: container.now)
+        let paid = Dictionary(grouping: payments, by: \.currency).map { NXFormat.currency($0.value.map { s.mine($0.amount) }.reduce(0, +), code: $0.key) }.sorted().joined(separator: " + ")
         return VStack(alignment: .leading, spacing: NX.Space.m) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(NXFormat.currency(s.price, code: s.currency)).font(NX.Font.metricL)
@@ -159,8 +159,8 @@ struct SubscriptionInspector: View {
             if status.isCurrent {
                 PropertyRow(status == .trial ? L("Trial ends") : s.autoRenew ? L("Next charge") : L("Expires")) {
                     HStack(spacing: 6) {
-                        day(SubscriptionMath.nextRenewal(s, now: .now)) { d in save { $0.nextRenewal = d; if $0.status(now: .now) == .trial { $0.trialEnds = d } } }
-                        if status == .trial { Button(L("End Trial")) { save { $0.trialEnds = nil } }.buttonStyle(.quiet).help(L("It is paid from now on")) }
+                        day(SubscriptionMath.nextRenewal(s, now: container.now)) { d in save { $0.nextRenewal = d; if $0.status(now: container.now) == .trial { $0.trialEnds = d } } }
+                        if status == .trial { Button(L("End Trial")) { act(L("%@ is paid from today", s.name)) { store.endTrial(s.id) } }.buttonStyle(.quiet).help(L("The first charge is made today")) }
                     }
                 }
                 PropertyRow(L("Auto-renew")) { Toggle("", isOn: Binding(get: { s.autoRenew }, set: { v in save { $0.autoRenew = v } })).labelsHidden().toggleStyle(.switch).controlSize(.mini) }
@@ -266,13 +266,14 @@ private struct PriceEditor: View {
                 CurrencyMenu(code: $currency)
             }
             CyclePicker(cycle: $cycle)
-            if let amount, amount != subscription.price || currency != subscription.currency {
+            if let amount, amount != subscription.price || currency != subscription.currency || cycle != subscription.cycle {
                 Picker("", selection: $correcting) {
-                    Text(L("The price changed")).tag(false)
+                    Text(cycle == subscription.cycle ? L("The price changed") : L("The plan changed")).tag(false)
                     Text(L("It was entered wrong")).tag(true)
                 }
                 .pickerStyle(.radioGroup).labelsHidden()
-                if !correcting { DatePicker(L("Since"), selection: $from, displayedComponents: .date).datePickerStyle(.field).fixedSize() }
+                // Another cycle starts with the next charge; only a price can have changed on some other day.
+                if !correcting, cycle == subscription.cycle { DatePicker(L("Since"), selection: $from, displayedComponents: .date).datePickerStyle(.field).fixedSize() }
             }
             HStack {
                 Spacer()
@@ -290,7 +291,7 @@ private struct PriceEditor: View {
 
     private func commit(_ amount: Decimal?) {
         guard let amount else { return }
-        let today = Calendar.current.isDateInToday(from)
+        let today = Calendar.current.isDateInToday(from) || cycle != subscription.cycle
         let (code, every) = (currency, cycle)
         save(correcting ? .correction : .change(from: today ? nil : Calendar.current.startOfDay(for: from))) {
             $0.price = amount

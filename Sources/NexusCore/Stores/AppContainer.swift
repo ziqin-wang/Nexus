@@ -119,6 +119,7 @@ public final class AppContainer {
     @ObservationIgnored private let maintenance = RepeatingTask()
     @ObservationIgnored private var lastPrune: Date = .distantPast
     @ObservationIgnored private var lastReminderCheck: Date = .distantPast
+    private var day = Calendar.current.startOfDay(for: .now)
 
     public init(directory: DataDirectory, dispatcher: NotificationDispatcher = NullNotificationDispatcher(), launcher: TerminalLauncher? = nil,
                 secrets: SecretStore, localProvider: @autoclosure () -> LocalMetricsProvider = SystemMetricsSampler(), clock: NexusClock = SystemClock(),
@@ -175,8 +176,20 @@ public final class AppContainer {
         }
     }
 
+    /// The current time for anything that says "today" or counts days. A view that reads it is drawn
+    /// again when a new day begins, even if nothing else changes.
+    public var now: Date {
+        _ = day
+        return clock.now
+    }
+
     func runMaintenance() async {
         let now = clock.now
+        let today = Calendar.current.startOfDay(for: now)
+        if day != today {
+            day = today
+            lastReminderCheck = .distantPast
+        }
         if settings.isEnabled(.aiUsage), now.timeIntervalSince(usage.lastCatchUp) >= (activity == .background ? 900 : 300) { usage.refresh() }
         let retention = settings.retention
         await localHistory.flush(now: now)
@@ -382,7 +395,7 @@ public final class AppContainer {
         if s.isEnabled(.subscriptions) {
             for u in w.subscriptions.upcoming(days: 3) {
                 items.append(Attention(id: "sub-\(u.id)", kind: .subscription, severity: .info,
-                                       title: SubscriptionStore.reminder(u.subscription, trial: u.subscription.status(now: clock.now) == .trial, days: u.daysAway).resolved,
+                                       title: SubscriptionStore.reminder(u.subscription, trial: u.subscription.status(now: now) == .trial, days: u.daysAway).resolved,
                                        detail: NXFormat.currency(u.subscription.myPrice, code: u.subscription.currency), module: .subscriptions))
             }
         }

@@ -50,6 +50,8 @@ public struct ResearchMetric: Codable, Sendable, Hashable, Identifiable {
         guard let v = Double(text), v.isFinite else { return nil }
         return v * scale
     }
+
+    public var isPercent: Bool { value.trimmingCharacters(in: .whitespaces).hasSuffix("%") }
 }
 
 /// What an experiment said about the thing it was meant to test.
@@ -89,6 +91,10 @@ public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
     public var purpose: String?
     public var params: [ResearchMetric]?
     public var verdict: ResearchVerdict?
+    // Added in 1.5.1.
+    /// Since when it is paused, and how long earlier pauses took: neither counts as running time.
+    public var pausedAt: Date?
+    public var pausedSeconds: TimeInterval?
 
     public init(id: UUID = UUID(), name: String, project: String, serverID: UUID? = nil, gpuIndices: [Int] = [], status: ResearchStatus = .planned, createdAt: Date = Date(), startedAt: Date? = nil, endedAt: Date? = nil, expectedDuration: TimeInterval? = nil, notes: String = "", logSource: LogSource = .none, resultSummary: String = "", metrics: [ResearchMetric] = [], tags: [String] = [], purpose: String? = nil, params: [ResearchMetric]? = nil, verdict: ResearchVerdict? = nil) {
         self.id = id
@@ -111,9 +117,10 @@ public struct ResearchTask: Codable, Identifiable, Sendable, Hashable {
         self.verdict = verdict
     }
 
+    /// Time spent running, without pauses. nil before it has started.
     public func runtime(now: Date) -> TimeInterval? {
-        guard let start = startedAt else { return nil }
-        return max(0, (endedAt ?? now).timeIntervalSince(start))
+        guard let start = startedAt, status != .planned, status != .queued else { return nil }
+        return max(0, (endedAt ?? pausedAt ?? now).timeIntervalSince(start) - (pausedSeconds ?? 0))
     }
 
     /// Progress estimate from elapsed vs expected time. nil when unknowable.

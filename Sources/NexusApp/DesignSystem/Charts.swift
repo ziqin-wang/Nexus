@@ -40,6 +40,13 @@ enum ValueStyle {
     }
 }
 
+/// The middle of the month, day or hour of `date`: where its bar stands, and so where its name belongs.
+/// A label centred between axis marks drifts away from the bar as soon as some marks are left out.
+func slotMiddle(_ date: Date, _ unit: Calendar.Component) -> Date {
+    guard let slot = Calendar.current.dateInterval(of: unit, for: date) else { return date }
+    return slot.start.addingTimeInterval(slot.duration / 2)
+}
+
 /// Line chart for time series with a crosshair + tooltip on hover, a recessive grid and
 /// a stable domain so streaming updates do not cause layout jumps.
 struct TimeSeriesChart: View {

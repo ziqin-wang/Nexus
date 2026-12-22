@@ -7,8 +7,10 @@ public enum SubscriptionExport {
     public static func csv(_ subs: [Subscription], now: Date, calendar: Calendar = .current) -> String {
         let header = ["Service", "Plan", "Status", "Price", "Currency", "Billing", "My monthly cost", "Next date", "Started", "Category", "Payment method", "Account", "Website", "Notes"].map { L($0) }
         let rows = subs.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map { s -> [String] in
-            [s.name, s.plan, s.status(now: now, calendar: calendar).title, "\(s.price)", s.currency, s.cycle.title, "\(SubscriptionMath.monthlyCost(s))",
-             isoDay(SubscriptionMath.nextRenewal(s, now: now, calendar: calendar), calendar), isoDay(s.startDate, calendar), L(s.category), s.paymentNote, s.account ?? "", s.url ?? "", s.notes]
+            // Adding up the monthly column gives the figure the app shows; what is not running has no next date.
+            let status = s.status(now: now, calendar: calendar)
+            return [s.name, s.plan, status.title, "\(s.price)", s.currency, s.cycle.title, "\(status == .active ? SubscriptionMath.monthlyCost(s) : 0)",
+             status.isCurrent ? isoDay(SubscriptionMath.nextRenewal(s, now: now, calendar: calendar), calendar) : "", isoDay(s.startDate, calendar), L(s.category), s.paymentNote, s.account ?? "", s.url ?? "", s.notes]
         }
         // The byte order mark makes Excel read Chinese correctly.
         return "\u{FEFF}" + ([header] + rows).map { $0.map(field).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
@@ -30,7 +32,7 @@ public enum SubscriptionExport {
         let today = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .year, value: 1, to: today) ?? today
         var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NEXUS//Subscriptions//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:" + escape(L("Subscriptions"))]
-        for c in SubscriptionMath.charges(subs, from: today, to: end, now: now, calendar: calendar) {
+        for c in SubscriptionMath.charges(subs, from: today, to: end, now: now, calendar: calendar) where !c.isPaid {
             let s = c.subscription
             let price = NXFormat.currency(c.amount, code: c.currency)
             lines += ["BEGIN:VEVENT", "UID:\(s.id.uuidString)-\(compactDay(c.date, calendar))@nexus", "DTSTAMP:" + stamp(now),

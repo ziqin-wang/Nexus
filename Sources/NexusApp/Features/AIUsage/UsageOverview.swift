@@ -8,6 +8,7 @@ struct UsageOverview: View {
   @Binding var range: UsageRange
   @Binding var source: LocalSource?
   var showCalls: () -> Void
+  @Environment(AppContainer.self) private var container
   @State private var metric: UsageMetric = .cost
   @State private var selection: Date?
   @State private var hoveredModel: String?
@@ -15,7 +16,7 @@ struct UsageOverview: View {
   @State private var width: CGFloat = 1000
 
   var body: some View {
-    let d = UsageDashboard(store.snapshot, range: range, source: source)
+    let d = UsageDashboard(store.snapshot, range: range, source: source, now: container.now)
     VStack(alignment: .leading, spacing: NX.Space.xl) {
       controls(d)
       kpis(d)
@@ -102,7 +103,8 @@ struct UsageOverview: View {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Text(NXFormat.usd(t.cost)).font(NX.Font.hero).contentTransition(.numericText())
         if let change = d.costChange, let text = NXFormat.change(change) {
-          Text(L("vs previous %@", text)).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+          Text(d.range == .today ? L("vs yesterday %@", text) : L("vs previous %@", text)).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            .help(d.range == .today ? L("Compares the finished hours of today with the same hours yesterday") : L("Compares finished days with as many days before; today is left out until it is over"))
         }
       }
       .lineLimit(1).fixedSize()
@@ -166,6 +168,9 @@ struct UsageOverview: View {
   private func chart(_ d: UsageDashboard) -> some View {
     let points = d.points(metric)
     let unit: Calendar.Component = d.hourly ? .hour : .day
+    // Hours count from midnight, days back from today, so that today always has its name.
+    let step = d.hourly ? 4 : d.slots.count > 10 ? 5 : 1
+    let named = d.slots.enumerated().filter { ($0.offset - (d.hourly ? 0 : d.slots.count - 1)) % step == 0 }.map(\.element)
     let selected = selection.flatMap { slot(for: $0, in: d, unit: unit) }
     let fmt: (Double) -> String = metric == .cost ? { NXFormat.usdShort($0) } : { NXFormat.compact($0) }
     return VStack(alignment: .leading, spacing: NX.Space.m) {
@@ -205,10 +210,10 @@ struct UsageOverview: View {
         }
       }
       .chartXAxis {
-        AxisMarks(values: .stride(by: unit, count: d.hourly ? 4 : d.slots.count > 10 ? 5 : 1)) { v in
-          AxisValueLabel(centered: true) {
+        AxisMarks(values: named.map { slotMiddle($0, unit) }) { v in
+          AxisValueLabel(anchor: .top) {
             if let x = v.as(Date.self) {
-              Text(d.hourly ? x.formatted(.nxDateTime.hour()) : Calendar.current.isDateInToday(x) ? L("Today") : NXFormat.day(x))
+              Text(d.hourly ? x.formatted(.nxDateTime.hour()) : Calendar.current.isDate(x, inSameDayAs: d.now) ? L("Today") : NXFormat.day(x))
                 .font(.system(size: 10)).foregroundStyle(NX.textTertiary)
             }
           }

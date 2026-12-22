@@ -123,6 +123,208 @@ private func sub(_ name: String = "S", _ price: Decimal = 10, _ cycle: BillingCy
     }
 }
 
+/// One rule for "paid" and "still due", and a past that no later edit rewrites.
+@MainActor @Suite struct SubscriptionLedgerTests {
+    let today = d(2026, 12, 21)
+
+    func store(_ list: [Subscription], at time: Date = now) -> SubscriptionStore {
+        let s = SubscriptionStore(files: JSONFileStore(directory: makeTempDirectory()), writer: DocumentWriter(), clock: ManualClock(time)) { _ in }
+        s.load(seed: list)
+        return s
+    }
+    func summary(_ list: [Subscription], _ time: Date = now) -> SubscriptionSummary { SubscriptionSummary(list, rates: ExchangeRates(), now: time) }
+    func paid(_ s: Subscription, _ time: Date = now) -> [Date] { SubscriptionMath.paidSoFar(s, now: time).map(\.date) }
+    func total(_ s: Subscription, _ time: Date = now) -> Decimal { SubscriptionMath.paidSoFar(s, now: time).map(\.amount).reduce(0, +) }
+
+    @Test func todaysChargeIsPaidOnceTheNextOneIsLater() {
+        let bought = sub("V", 30, .quarterly, start: today, next: d(2027, 3, 21))
+        let a = summary([bought])
+        #expect(a.remainingThisMonth == 0 && a.months[11].paid == 30 && a.months[11].expected == 0 && a.nextYear == 120)
+        #expect(paid(bought) == [today] && SubscriptionMath.monthlySpend([bought], months: 1, now: now).first?.amount == 30)
+
+        let due = sub("V", 30, .quarterly, start: d(2026, 9, 21), next: today)
+        let b = summary([due])
+        #expect(b.remainingThisMonth == 30 && b.months[11].paid == 0 && b.months[11].expected == 30 && b.nextYear == 120)
+        #expect(paid(due) == [d(2026, 9, 21)])
+        #expect(SubscriptionMath.monthlySpend([due], months: 1, now: now).first?.amount == 0)
+        // The day after it has been charged.
+        #expect(paid(due, d(2026, 12, 22)) == [d(2026, 9, 21), today] && summary([due], d(2026, 12, 22)).remainingThisMonth == 0)
+    }
+
+    @Test func aYearHoldsEveryCycleTheSameNumberOfTimes() {
+        for (cycle, n) in [(BillingCycle.monthly, 12), (.quarterly, 4), (.semiannual, 2), (.yearly, 1)] {
+            let paidToday = sub("P", 1, cycle, start: today, next: cycle.advance(today)), dueToday = sub("D", 1, cycle, start: cycle.advance(today, by: -1), next: today)
+            #expect(summary([paidToday]).nextYear == Decimal(n) && summary([dueToday]).nextYear == Decimal(n))
+        }
+    }
+
+    @Test func renewingByHandTodayIsNotDueAgain() {
+        let s = store([sub("Domain", 72, .yearly, start: d(2025, 12, 21), next: today, auto: false)]), id = s.subscriptions[0].id
+        s.renew(id)
+        let sum = s.summary(rates: ExchangeRates())
+        #expect(sum.remainingThisMonth == 0 && sum.months[11].paid == 72 && total(s.subscriptions[0]) == 144)
+        #expect(!SubscriptionExport.calendar(s.subscriptions, now: now).contains("DTSTART;VALUE=DATE:20261221"), "the calendar file holds what is to come")
+    }
+
+    @Test func resumingWithinThePaidPeriodCostsNothing() {
+        // The stored next date is months old; the period really runs until January 5.
+        let s = store([sub(next: d(2026, 2, 5))]), id = s.subscriptions[0].id
+        let before = total(s.subscriptions[0])
+        s.pause(id)
+        let later = store(s.subscriptions, at: d(2026, 12, 28, 9))
+        later.resume(id)
+        let r = later.subscriptions[0]
+        #expect(r.nextRenewal == d(2027, 1, 5) && r.payments == nil && total(r, d(2026, 12, 28, 9)) == before)
+    }
+
+    @Test func aChargeCancelledOnItsDayWasNeverMade() {
+        for cancels in [false, true] {
+            let s = store([sub("X", 10, start: d(2026, 10, 21), next: today)]), id = s.subscriptions[0].id
+            if cancels { s.cancel(id) } else { s.pause(id) }
+            #expect(paid(s.subscriptions[0], d(2026, 12, 25)) == [d(2026, 10, 21), d(2026, 11, 21)])
+            let later = store(s.subscriptions, at: d(2026, 12, 25, 9))
+            later.resume(id)
+            #expect(paid(later.subscriptions[0], d(2026, 12, 25, 9)) == [d(2026, 10, 21), d(2026, 11, 21), d(2026, 12, 25)])
+            #expect(paid(later.subscriptions[0], d(2027, 1, 20)) == [d(2026, 10, 21), d(2026, 11, 21), d(2026, 12, 25)], "no charge on the old day")
+            // Changed one's mind the same day: it is due as before.
+            s.resume(id)
+            #expect(s.summary(rates: ExchangeRates()).remainingThisMonth == 10 && s.subscriptions[0].nextRenewal == today)
+        }
+    }
+
+    @Test func anotherCycleKeepsWhatWasPaid() throws {
+        let s = store([sub("C", 20, next: d(2026, 2, 5))])
+        #expect(total(s.subscriptions[0]) == 240)
+        var yearly = s.subscriptions[0]; yearly.cycle = .yearly; yearly.price = 200
+        try s.upsert(yearly)
+        let c = s.subscriptions[0]
+        #expect(total(c) == 240 && c.nextRenewal == d(2027, 1, 5))
+        #expect(total(c, d(2027, 2, 1)) == 440 && summary([c]).nextYear == 200)
+
+        // Typed wrong: it has been yearly all along.
+        let w = store([sub("W", 200, next: d(2026, 2, 5))])
+        var fixed = w.subscriptions[0]; fixed.cycle = .yearly
+        try w.upsert(fixed, price: .correction)
+        #expect(total(w.subscriptions[0]) == 200 && w.subscriptions[0].nextRenewal == d(2027, 1, 5))
+    }
+
+    @Test func switchingRenewalOffAndOnKeepsWhatWasPaid() throws {
+        let s = store([sub("A", 10, next: d(2026, 2, 5))])
+        var edited = s.subscriptions[0]; edited.autoRenew = false
+        try s.upsert(edited)
+        #expect(total(s.subscriptions[0]) == 120 && s.subscriptions[0].status(now: now) == .active && s.subscriptions[0].nextRenewal == d(2027, 1, 5))
+        edited = s.subscriptions[0]; edited.autoRenew = true
+        try s.upsert(edited)
+        #expect(total(s.subscriptions[0]) == 120 && total(s.subscriptions[0], d(2027, 1, 6)) == 130)
+
+        // Paid by hand three days late, then set to renew by itself: the year is charged once.
+        let late = store([sub("Domain", 72, .yearly, start: d(2024, 12, 18), next: d(2025, 12, 18), auto: false)])
+        late.renew(late.subscriptions[0].id)
+        var auto = late.subscriptions[0]; auto.autoRenew = true
+        try late.upsert(auto)
+        #expect(total(late.subscriptions[0]) == 144)
+    }
+
+    @Test func aMovedBillingDayNeverShiftsThePast() throws {
+        let s = store([sub("M", 10, start: d(2026, 1, 5), next: d(2027, 1, 5))])
+        var moved = s.subscriptions[0]; moved.nextRenewal = d(2027, 1, 28)
+        try s.upsert(moved)
+        #expect(paid(s.subscriptions[0]).count == 12)
+        #expect(paid(s.subscriptions[0], d(2027, 1, 20)).count == 12, "January 5 was skipped, not charged")
+        #expect(paid(s.subscriptions[0], d(2027, 2, 10)).suffix(2) == [d(2026, 12, 5), d(2027, 1, 28)])
+        // A yearly plan moved forward is counted on the day it was charged, not on the old one.
+        let yearly = sub("Y", 100, .yearly, start: d(2026, 1, 20), next: d(2027, 1, 5))
+        #expect(paid(yearly, d(2027, 1, 10)) == [d(2026, 1, 20), d(2027, 1, 5)])
+        // The start can still be corrected afterwards.
+        var added = sub("N", 10, start: today, next: d(2027, 1, 21))
+        let n = store([added])
+        added = n.subscriptions[0]; added.nextRenewal = d(2027, 1, 5); try n.upsert(added)
+        added = n.subscriptions[0]; added.startDate = d(2026, 10, 5); try n.upsert(added)
+        #expect(paid(n.subscriptions[0]) == [d(2026, 10, 5), d(2026, 11, 5), d(2026, 12, 5)])
+    }
+
+    @Test func aNewPriceDoesNotTouchTodaysPayment() throws {
+        let s = store([sub("V", 30, .quarterly, start: today, next: d(2027, 3, 21))])
+        var dearer = s.subscriptions[0]; dearer.price = 40
+        try s.upsert(dearer)
+        #expect(total(s.subscriptions[0]) == 30 && s.subscriptions[0].price == 40 && total(s.subscriptions[0], d(2027, 3, 22)) == 70)
+        // A mistake is corrected everywhere, also in payments written down.
+        var fixed = s.subscriptions[0]; fixed.price = 45
+        try s.upsert(fixed, price: .correction)
+        #expect(total(s.subscriptions[0], d(2027, 3, 22)) == 75)
+        let renewed = store([sub("Domain", 72, .yearly, start: d(2025, 12, 21), next: today, auto: false)])
+        renewed.renew(renewed.subscriptions[0].id)
+        var typo = renewed.subscriptions[0]; typo.price = 27
+        try renewed.upsert(typo, price: .correction)
+        #expect(total(renewed.subscriptions[0]) == 54)
+    }
+
+    @Test func aCorrectedPriceAndDateInOneEdit() throws {
+        let s = store([sub("P", 10, start: d(2026, 10, 5), next: d(2027, 1, 5))])
+        var fixed = s.subscriptions[0]; fixed.price = 12; fixed.nextRenewal = d(2027, 1, 20); fixed.autoRenew = false
+        try s.upsert(fixed, price: .correction)
+        #expect(total(s.subscriptions[0]) == 36)
+    }
+
+    @Test func editingWhilePausedDoesNotBuyAPeriod() throws {
+        let s = store([sub("P", 10, start: d(2026, 6, 5), next: d(2026, 7, 5))], at: d(2026, 11, 20, 9)), id = s.subscriptions[0].id
+        s.pause(id)
+        var edited = s.subscriptions[0]; edited.cycle = .quarterly
+        let later = store(s.subscriptions)
+        try later.upsert(edited)
+        #expect(total(later.subscriptions[0]) == 60)
+        later.resume(id)
+        #expect(total(later.subscriptions[0]) == 70 && later.subscriptions[0].nextRenewal == d(2027, 3, 21))
+    }
+
+    @Test func endingATrialChargesToday() {
+        var trial = sub("T", 8, start: d(2026, 12, 1), next: d(2026, 12, 31)); trial.trialEnds = d(2026, 12, 31)
+        let s = store([trial])
+        s.endTrial(trial.id)
+        #expect(paid(s.subscriptions[0]) == [today] && s.subscriptions[0].nextRenewal == d(2027, 1, 21) && s.subscriptions[0].status(now: now) == .active)
+    }
+
+    @Test func knownRatesAreUsedForEverything() {
+        var old = sub("Old", 70, currency: "CNY", start: d(2026, 9, 5), next: d(2026, 12, 5)); old.cancelledAt = d(2026, 11, 20); old.endDate = d(2026, 12, 5)
+        let s = SubscriptionSummary([sub("A", 10), old], rates: ExchangeRates(baseCurrency: "CNY", rates: ["USD": 7]), now: now)
+        #expect(s.currency == "USD" && s.missingRates.isEmpty && s.months[10].paid.rounded() == 20)
+    }
+
+    @Test func countsAndExportsFollowTheHeadline() {
+        var trial = sub("T", 8); trial.trialEnds = d(2027, 1, 5)
+        var paused = sub("P", 5); paused.isActive = false; paused.pausedAt = d(2026, 12, 1)
+        let list = [sub("A", 10), trial, paused, sub("O", 3, next: d(2026, 12, 18), auto: false)]
+        let s = summary(list)
+        #expect(s.activeCount == 1 && s.trialCount == 1 && s.overdueCount == 1 && s.monthly == 10)
+        let rows = SubscriptionExport.csv(list, now: now).split(whereSeparator: \.isNewline).dropFirst().map { $0.split(separator: ",", omittingEmptySubsequences: false) }
+        #expect(rows.map { String($0[6]) } == ["10", "0", "0", "0"] && rows.map { String($0[7]) } == ["2027-01-05", "2026-12-18", "", "2027-01-05"])
+    }
+
+    @Test func monthEndSurvivesEdits() throws {
+        let s = store([sub("E", 10, start: d(2026, 1, 31), next: d(2026, 2, 28))])
+        var edited = s.subscriptions[0]; edited.autoRenew = false; try s.upsert(edited)
+        edited = s.subscriptions[0]; edited.autoRenew = true; try s.upsert(edited)
+        #expect(s.subscriptions[0].nextRenewal == d(2026, 12, 31))
+        #expect(SubscriptionMath.nextRenewal(s.subscriptions[0], now: d(2027, 3, 1)) == d(2027, 3, 31))
+    }
+
+    @Test func remindersNameMyShare() {
+        var shared = sub("F", 30, next: d(2026, 12, 22)); shared.share = .split(3)
+        var texts: [String] = []
+        let s = SubscriptionStore(files: JSONFileStore(directory: makeTempDirectory()), writer: DocumentWriter(), clock: ManualClock(now)) { texts.append($0.message.english) }
+        s.load(seed: [shared]); s.checkReminders()
+        #expect(texts.count == 1 && texts[0].contains("10.00") && !texts[0].contains("30.00"))
+    }
+
+    @Test func anotherCycleMovesTheDatesReadFromText() {
+        let past = SubscriptionCapture("Domain 72 CNY 2026-03-01", defaultCurrency: "CNY", now: now).billed(.yearly, now: now)
+        #expect(past.nextRenewal == d(2027, 3, 1) && past.startDate == d(2026, 3, 1))
+        let coming = SubscriptionCapture("Domain 72 CNY 2027-02-05", defaultCurrency: "CNY", now: now).billed(.yearly, now: now)
+        #expect(coming.nextRenewal == d(2027, 2, 5) && coming.startDate == d(2026, 2, 5))
+        #expect(SubscriptionCapture("Domain 72 CNY", defaultCurrency: "CNY", now: now).billed(.yearly, now: now).nextRenewal == d(2027, 12, 21))
+    }
+}
+
 @Suite struct SubscriptionCaptureTests {
     func read(_ text: String, currency: String = "CNY") -> SubscriptionCapture { SubscriptionCapture(text, defaultCurrency: currency, now: now) }
 

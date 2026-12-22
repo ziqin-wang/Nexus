@@ -168,6 +168,9 @@ public struct Subscription: Codable, Identifiable, Sendable, Hashable {
     /// The e-mail address or user name it belongs to.
     public var account: String?
     public var payments: [PaymentRecord]?
+    /// Charges are counted from the start date up to this day only; later ones follow `nextRenewal`.
+    /// Set when a new period, cycle or billing day begins.
+    public var countsUntil: Date?
 
     public init(id: UUID = UUID(), name: String, symbol: String = "app.badge", tint: NodeTint = .blue, plan: String = "", price: Decimal, currency: String = "USD", cycle: BillingCycle = .monthly, category: String = "Software", startDate: Date, endDate: Date? = nil, nextRenewal: Date, autoRenew: Bool = true, paymentNote: String = "", reminderDays: [Int] = [3], priceHistory: [PricePoint] = [], isActive: Bool = true, notes: String = "", trialEnds: Date? = nil, share: CostShare? = nil, url: String? = nil, account: String? = nil) {
         self.id = id

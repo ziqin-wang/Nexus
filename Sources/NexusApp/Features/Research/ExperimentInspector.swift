@@ -101,8 +101,8 @@ struct ExperimentInspector: View {
                 HStack(spacing: NX.Space.m) {
                     ForEach(gpus.prefix(4)) { g in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("GPU \(g.index) · \(NXFormat.percent(g.utilization))").font(NX.Font.caption).monospacedDigit().foregroundStyle(NX.textSecondary).lineLimit(1)
-                            MeterBar(fraction: g.utilization, height: 3)
+                            Text("GPU \(g.index) · \(NXFormat.percent(g.utilization.map { $0 / 100 }))").font(NX.Font.caption).monospacedDigit().foregroundStyle(NX.textSecondary).lineLimit(1)
+                            MeterBar(fraction: g.utilization.map { $0 / 100 }, height: 3)
                         }
                     }
                 }

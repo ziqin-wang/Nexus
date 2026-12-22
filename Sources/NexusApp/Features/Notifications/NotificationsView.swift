@@ -19,11 +19,11 @@ struct NotificationsView: View {
     }
 
     private var grouped: [(String, [NexusEvent])] {
-        let cal = NXLocalization.shared.calendar
+        let cal = NXLocalization.shared.calendar, now = container.now
         var groups: [(String, [NexusEvent])] = []
         for e in filtered {
             let title: String
-            if cal.isDateInToday(e.date) { title = L("Today") }
+            if cal.isDate(e.date, inSameDayAs: now) { title = L("Today") }
             else if cal.isDateInYesterday(e.date) { title = L("Yesterday") }
             else { title = NXFormat.longDay(e.date) }
             if let i = groups.firstIndex(where: { $0.0 == title }) { groups[i].1.append(e) } else { groups.append((title, [e])) }
@@ -98,7 +98,8 @@ struct NotificationsView: View {
     }
 
     private func statusDetail(_ p: NotificationPreferences) -> String {
-        var parts = [L("Events are always recorded here.")]
+        let off = p.disabledCategories.intersection(EventCategory.current).count
+        var parts = [off == 0 ? L("Events are always recorded here.") : LP("%@ category is switched off and not recorded.", "%@ categories are switched off and not recorded.", off)]
         if p.systemNotifications {
             parts.append(L("Banners for %@ and above.", p.minimumSystemSeverity.title))
             if authorization == .denied { parts.append(L("Permission denied in System Settings.")) }

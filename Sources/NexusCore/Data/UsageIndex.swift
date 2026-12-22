@@ -114,6 +114,8 @@ public struct UsageSnapshot: Sendable {
   public var scanned: Date?
   /// Identifies the prices behind every cost in this snapshot.
   public var version = ""
+  /// The time zone the days were cut in.
+  fileprivate var zone = ""
   /// When the public price list was last downloaded.
   public var pricesUpdated: Date?
   public var hasImportedPrices = false
@@ -195,9 +197,11 @@ public actor UsageIndex {
     var snapshot = prior ?? UsageSnapshot()
     snapshot.bytesRead = 0
     var appended = [(String, UsageEvent)]()
-    var recompute = prior == nil || prior?.version != prices.version
+    let zone = TimeZone.current.identifier
+    var recompute = prior == nil || prior?.version != prices.version || prior?.zone != zone
     let existed = try db.prepare("SELECT size, certain FROM events WHERE id=?")
     snapshot.version = prices.version
+    snapshot.zone = zone
     let get = try db.prepare("SELECT data FROM cursors WHERE id=?")
     let save = try db.prepare("INSERT OR REPLACE INTO cursors VALUES(?,?)")
     // One row per response or cumulative step. A certain snapshot beats an uncertain one; among equals

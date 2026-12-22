@@ -89,6 +89,21 @@ private let now = d(2026, 12, 21, 10)
         #expect(ResearchComparison([run("x", ["note": "n/a"])]).goal == nil)
     }
 
+    @Test func percentAndFractionAreTheSameMetric() {
+        let a = run("a", ["acc": "91.3%"]), b = run("b", ["acc": "0.925"]), c = ResearchComparison([a, b], baselineID: a.id)
+        #expect(c.best == b.id && c.number(b, "acc") == 92.5)
+        #expect(abs((c.delta(b, metric: "acc")?.relative ?? 0) - 1.2 / 91.3) < 1e-9 && c.delta(b, metric: "acc")?.better == true)
+        // Without a percent sign anywhere, numbers stay what they are.
+        #expect(ResearchComparison([run("x", ["loss": "0.5"]), run("y", ["loss": "2"])]).number(run("x", ["loss": "0.5"]), "loss") == 0.5)
+    }
+
+    @Test func quietDaysAreCalendarDays() {
+        var p = ResearchProject(name: "P", createdAt: d(2026, 12, 1, 23))
+        p.todos = [ResearchTodo(title: "next", createdAt: d(2026, 12, 1, 23))]
+        let a = ResearchAgenda(projects: [p], tasks: [], now: d(2026, 12, 21, 1), calendar: cal)
+        #expect(a.stalled.map(\.reason) == [.quiet(days: 20)])
+    }
+
     @Test func agendaSortsByWhatIsUrgent() {
         var busy = ResearchProject(name: "Busy", createdAt: d(2026, 12, 1))
         busy.todos = [
@@ -159,6 +174,20 @@ private let now = d(2026, 12, 21, 10)
         let task = try #require(s.delete(s.tasks[0].id))
         try s.upsert(task)
         #expect(s.tasks.count == before.1)
+    }
+
+    @Test func pausesDoNotCountAsRunning() throws {
+        let clock = ManualClock(now), (s, _) = store(clock: clock)
+        let t = ResearchTask(name: "Run", project: "P", createdAt: now, expectedDuration: 4 * 3_600)
+        try s.upsert(t)
+        #expect(s.tasks[0].runtime(now: now) == nil)
+        s.setStatus(t.id, .running); clock.advance(by: 3_600)
+        s.setStatus(t.id, .paused); clock.advance(by: 10 * 3_600)
+        #expect(s.tasks[0].runtime(now: clock.now) == 3_600)
+        s.setStatus(t.id, .running); clock.advance(by: 3_600)
+        #expect(s.tasks[0].runtime(now: clock.now) == 7_200)
+        s.setStatus(t.id, .paused); clock.advance(by: 3_600); s.setStatus(t.id, .completed)
+        #expect(s.tasks[0].runtime(now: clock.now.addingTimeInterval(9_999)) == 7_200)
     }
 
     @Test func duplicatingKeepsTheSetupOnly() throws {

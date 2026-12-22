@@ -57,7 +57,7 @@ struct ResearchProjectView: View {
     }
 
     @ViewBuilder private var countdown: some View {
-        if project.isActive, let m = project.nextMilestone, let days = m.daysLeft(now: .now) {
+        if project.isActive, let m = project.nextMilestone, let days = m.daysLeft(now: container.now) {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(days < 0 ? L("%@ days late", -days) : days == 0 ? L("Today") : LP("%@ day", "%@ days", days))
                     .font(NX.Font.metricM).foregroundStyle(days < 0 ? NX.critical : days <= 7 ? NX.accent : NX.textPrimary)
@@ -70,7 +70,7 @@ struct ResearchProjectView: View {
 
     /// Milestones on a line, once there is more than the countdown can say.
     @ViewBuilder private var road: some View {
-        let now = Date()
+        let now = container.now
         let stops = project.todos.filter(\.isMilestone).compactMap { t in
             t.due.map { MilestoneLine.Stop(id: t.id, title: t.title, date: $0, reached: !t.isOpen) }
         }.sorted { $0.date < $1.date }

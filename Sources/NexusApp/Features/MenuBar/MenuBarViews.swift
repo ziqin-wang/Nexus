@@ -17,7 +17,7 @@ struct MenuBarLabel: View {
                 case .cpu: Text(snap?.cpu.value.map { "CPU \(Int(($0.total * 100).rounded()))%" } ?? "CPU –")
                 case .memory: Text(snap?.memory.value.map { L("MEM %@%", Int(($0.usedFraction * 100).rounded())) } ?? L("MEM –"))
                 case .battery: Text(snap?.battery.value.map { "\(Int(($0.level * 100).rounded()))%\($0.state == .charging ? "⚡︎" : "")" } ?? "")
-                case .gpu: Text(w.servers.gpuSummary.averageUtilization.map { "GPU \(Int($0))%" } ?? "GPU –")
+                case .gpu: Text(w.servers.gpuSummary.averageUtilization.map { "GPU \(Int($0.rounded()))%" } ?? "GPU –")
                 case .servers: Text("\(w.servers.onlineCount)/\(w.servers.monitored.count)")
                 case .networkIssues: Text("NET \(w.network.glance(now: .now).menuBarText)")
                 case .tasks: Text(L("RUN %@", w.research.running.count))
@@ -33,7 +33,7 @@ struct MenuBarLabel: View {
     /// Today's AI usage, only while the module is on and local collection is allowed.
     private var aiToday: UsageDashboard? {
         guard container.settings.isEnabled(.aiUsage), container.usage.enabled else { return nil }
-        return UsageDashboard(container.usage.snapshot, range: .today)
+        return UsageDashboard(container.usage.snapshot, range: .today, now: container.now)
     }
 
     private var hasIssue: Bool {
@@ -65,7 +65,7 @@ struct MenuBarPanel: View {
                 detail: w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
                 tone: w.servers.offlineCount > 0 ? .critical : nil, module: .servers)
             row(symbol: "square.grid.3x3.fill", title: L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—",
-                detail: gpu.total > 0 ? L("busy · %@ idle · avg %@%", gpu.idle, Int(gpu.averageUtilization ?? 0)) : L("none reporting"),
+                detail: gpu.total > 0 ? L("busy · %@ idle · avg %@%", gpu.idle, Int((gpu.averageUtilization ?? 0).rounded())) : L("none reporting"),
                 tone: nil, module: .servers)
             if container.settings.isEnabled(.network) {
                 row(symbol: net.overview.symbol, title: L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? "",
@@ -214,7 +214,7 @@ struct AIUsageMenuSection: View {
 
     var body: some View {
         let usage = container.usage
-        let d = UsageDashboard(usage.snapshot, range: .today)
+        let d = UsageDashboard(usage.snapshot, range: .today, now: container.now)
         let total = d.totals.cost.doubleValue
         VStack(alignment: .leading, spacing: 8) {
             HStack {

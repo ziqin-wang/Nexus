@@ -105,7 +105,7 @@ struct ManualUsageView: View {
     }
 
     var body: some View {
-        let now = Date()
+        let now = container.now
         let tools = store.tools
         VStack(alignment: .leading, spacing: NX.Space.l) {
             HStack {
@@ -143,8 +143,7 @@ struct ManualUsageView: View {
     // MARK: Summary
 
     private func summaryRow(now: Date, tools: [String]) -> some View {
-        let since = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
-        let summaries = AIUsageMath.summaries(store.records, since: since)
+        let summaries = AIUsageMath.summaries(store.records, days: 30, now: now)
         return VStack(alignment: .leading, spacing: NX.Space.s) {
             SectionTitle(title: L("Last 30 days"))
             if summaries.isEmpty {
@@ -280,7 +279,7 @@ struct QuotaRow: View {
     var now: Date
 
     var body: some View {
-        let remaining = AIUsageMath.remaining(quota)
+        let remaining = AIUsageMath.remaining(quota, now: now)
         HStack(alignment: .top, spacing: NX.Space.l) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -323,7 +322,7 @@ struct QuotaRow: View {
         case .userTracked(let rem, _):
             Text(L("%@ remaining (by your entries)", NXFormat.number(rem))).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
         case .unknown(let reason):
-            Label(L("Remaining unknown"), systemImage: "questionmark.circle").font(NX.Font.caption).foregroundStyle(NX.textTertiary).help(reason)
+            Label(AIUsageMath.isOutdated(quota, now: now) ? L("Reset since; update the used amount") : L("Remaining unknown"), systemImage: "questionmark.circle").font(NX.Font.caption).foregroundStyle(NX.textTertiary).help(reason)
         }
     }
 }

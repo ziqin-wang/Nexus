@@ -115,7 +115,7 @@ struct SubscriptionOverview: View {
     private var store: SubscriptionStore { container.workspace.subscriptions }
 
     var body: some View {
-        let now = Date(), summary = store.summary(rates: container.settings.exchangeRates)
+        let now = container.now, summary = store.summary(rates: container.settings.exchangeRates)
         let found = store.subscriptions.filter { s in
             search.isEmpty || [s.name, s.plan, L(s.category), s.paymentNote, s.account ?? "", s.notes].contains { $0.localizedCaseInsensitiveContains(search) }
         }
@@ -211,15 +211,22 @@ private struct SpendingHeader: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(L("Per month")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
             Text(NXFormat.currency(summary.monthly, code: summary.currency)).font(NX.Font.hero).contentTransition(.numericText()).lineLimit(1).fixedSize()
-            Text(L("%@ a year · %@", NXFormat.currency(summary.yearly, code: summary.currency), LP("%@ subscription", "%@ subscriptions", summary.activeCount)))
+            Text(L("%@ a year · %@", NXFormat.currency(summary.yearly, code: summary.currency), counts))
                 .font(NX.Font.callout).foregroundStyle(NX.textSecondary).lineLimit(1).fixedSize()
         }
         .accessibilityElement(children: .combine)
     }
 
+    /// What the figure is made of; trials and lapsed plans are listed below but cost nothing now.
+    private var counts: String {
+        ([LP("%@ subscription", "%@ subscriptions", summary.activeCount)]
+            + (summary.trialCount > 0 ? [LP("%@ trial", "%@ trials", summary.trialCount)] : [])
+            + (summary.overdueCount > 0 ? [L("%@ overdue", summary.overdueCount)] : [])).joined(separator: " · ")
+    }
+
     @ViewBuilder private var figures: some View {
         MetricBlock(label: L("Still due this month"), value: NXFormat.currency(summary.remainingThisMonth, code: summary.currency)).fixedSize()
-            .help(L("Charges from today to the end of the month"))
+            .help(L("Charges not made yet, up to the end of the month"))
         MetricBlock(label: L("Next 12 months"), value: NXFormat.currency(summary.nextYear, code: summary.currency)).fixedSize()
             .help(L("The real charges to come, not an average"))
         if summary.afterTrials > 0 {
@@ -238,7 +245,7 @@ struct ChargeStrip: View {
     var body: some View {
         let c = Calendar.current, today = c.startOfDay(for: now)
         let end = c.date(byAdding: .day, value: days, to: today) ?? now
-        let charges = SubscriptionMath.charges(container.workspace.subscriptions.subscriptions, from: today, to: end, now: now)
+        let charges = SubscriptionMath.charges(container.workspace.subscriptions.subscriptions, from: today, to: end, now: now).filter { !$0.isPaid }
         let byDay = Dictionary(grouping: charges) { c.startOfDay(for: $0.date) }
         if !charges.isEmpty {
             DayStrip(days: days, now: now, column: 31, markHeight: 26) { day in
@@ -341,7 +348,7 @@ extension SubscriptionInsight {
         case .bigRenewal(let days): return L("charges %@ %@", price, when(days))
         case .accessEnding(let days): return L("cancelled, usable until %@", when(days))
         case .priceIncrease(let from, let to, let date):
-            return L("went from %@ to %@ on %@", NXFormat.currency(from, code: s.currency), NXFormat.currency(to, code: s.currency), NXFormat.day(date))
+            return L(date > .now ? "goes from %@ to %@ on %@" : "went from %@ to %@ on %@", NXFormat.currency(from, code: s.currency), NXFormat.currency(to, code: s.currency), NXFormat.day(date))
         }
     }
 }

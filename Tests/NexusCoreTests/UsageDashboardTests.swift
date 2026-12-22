@@ -41,13 +41,13 @@ import Testing
   @Test func rangesAndPreviousPeriods() {
     let s = history
     let week = UsageDashboard(s, range: .week, now: now, calendar: calendar)
-    #expect(week.totals.cost == 21 && week.previous.cost == 21 && week.costChange == 0)
+    #expect(week.totals.cost == 21 && week.finished.cost == 18 && week.previous.cost == 18 && week.costChange == 0)
     #expect(week.slots.count == 7 && week.slots.first == day(-6) && week.first == day(-6))
     #expect(week.totals.requests == 14 && week.byOrigin == [.cli: 7, .desktop: 7])
     let month = UsageDashboard(s, range: .month, now: now, calendar: calendar)
-    #expect(month.slots.count == 20 && month.totals.cost == 60 && month.previous.cost == 60)
+    #expect(month.slots.count == 20 && month.totals.cost == 60 && month.finished.cost == 57 && month.previous.cost == 57)
     let thirty = UsageDashboard(s, range: .days30, now: now, calendar: calendar)
-    #expect(thirty.slots.count == 30 && thirty.totals.cost == 90 && thirty.previous.cost == 90)
+    #expect(thirty.slots.count == 30 && thirty.totals.cost == 90 && thirty.finished.cost == 87 && thirty.previous.cost == 87)
     let claude = UsageDashboard(s, range: .week, source: .claude, now: now, calendar: calendar)
     #expect(claude.totals.cost == 7 && claude.sources == [.claude] && claude.bySource[.codex] == nil)
     #expect(claude.points(.cost).count == 7 && claude.points(.cost).allSatisfy { $0.value == 1 })
@@ -70,6 +70,24 @@ import Testing
     #expect(points.count == 48)
     #expect(points.first { $0.start == hour(0, 14) && $0.source == .claude }?.value == 2)
     #expect(points.filter(\.future).count == 16)  // 16:00 … 23:00, both tools
+  }
+
+  /// A day or hour that is still running is not held against a complete one.
+  @Test func theRunningDayDoesNotLookLikeADrop() {
+    var s = UsageSnapshot()
+    for offset in -13...0 { s.buckets.append(bucket(day(offset), .claude, cost: offset == 0 ? Decimal(string: "0.1")! : 10)) }
+    #expect(UsageDashboard(s, range: .week, now: now, calendar: calendar).costChange == 0)
+    func hour(_ dayOffset: Int, _ h: Int) -> Date { calendar.date(byAdding: .hour, value: h, to: day(dayOffset))! }
+    s.hourly = [bucket(hour(0, 9), .claude, cost: 4), bucket(hour(0, 15), .claude, cost: 1), bucket(hour(-1, 9), .claude, cost: 4), bucket(hour(-1, 15), .claude, cost: 6)]
+    let today = UsageDashboard(s, range: .today, now: now, calendar: calendar)
+    #expect(today.finished.cost == 4 && today.previous.cost == 4 && today.costChange == 0)
+    // March 31 has more days behind it than February: the same number is compared.
+    let march = calendar.date(from: DateComponents(year: 2027, month: 3, day: 31, hour: 12))!
+    var m = UsageSnapshot()
+    for offset in -58...0 { m.buckets.append(bucket(calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: march))!, .claude, cost: 1)) }
+    let month = UsageDashboard(m, range: .month, now: march, calendar: calendar)
+    #expect(month.totals.cost == 31 && month.finished.cost == 28 && month.previous.cost == 28 && month.costChange == 0)
+    #expect(UsageDashboard(m, range: .month, now: calendar.date(from: DateComponents(year: 2027, month: 3, day: 1, hour: 9))!, calendar: calendar).costChange == nil)
   }
 
   @Test func newTokensLeaveOutCacheReads() {

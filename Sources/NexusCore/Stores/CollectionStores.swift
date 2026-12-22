@@ -223,7 +223,6 @@ public final class AIUsageStore {
     }
 
     public func todayTokens() -> Int {
-        let start = Calendar.current.startOfDay(for: clock.now)
-        return records.filter { $0.date >= start }.compactMap(\.totalTokens).reduce(0, +)
+        AIUsageMath.daily(records, days: 1, now: clock.now).map(\.tokens).reduce(0, +)
     }
 }

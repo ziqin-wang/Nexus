@@ -11,9 +11,15 @@ public struct ResearchComparison: Sendable, Equatable {
     public private(set) var params: [String] = []
     public private(set) var baseline: ResearchTask?
     public private(set) var best: UUID?
+    /// Metrics written as "91.3%" in one run and "0.913" in another.
+    private var mixed: Set<String> = []
 
     public init(_ tasks: [ResearchTask], goal chosen: ResearchGoal? = nil, baselineID: UUID? = nil) {
         metrics = Self.names(tasks.map(\.metrics))
+        mixed = Set(metrics.filter { name in
+            let values = tasks.compactMap { $0.metric(name) }.filter { $0.number != nil }
+            return values.contains(where: \.isPercent) && values.contains { !$0.isPercent && abs($0.number ?? 2) <= 1 }
+        }.map { $0.lowercased() })
         // Counters such as "step" are reported but never what an experiment is judged by.
         let candidates = metrics.filter { name in
             !Self.counters.contains(name.lowercased()) && tasks.contains { $0.metric(name)?.number != nil }
@@ -27,11 +33,17 @@ public struct ResearchComparison: Sendable, Equatable {
         }
         baseline = tasks.first { $0.id == baselineID }
         if let goal {
-            let scored = tasks.compactMap { t in t.metric(goal.metric)?.number.map { (t.id, $0) } }
+            let scored = tasks.compactMap { t in number(t, goal.metric).map { (t.id, $0) } }
             if scored.count > 1 {
                 best = scored.max { goal.higherIsBetter ? $0.1 < $1.1 : $0.1 > $1.1 }?.0
             }
         }
+    }
+
+    /// The value of a metric, on the same scale for every experiment compared here.
+    public func number(_ task: ResearchTask, _ name: String) -> Double? {
+        guard let m = task.metric(name), let v = m.number else { return nil }
+        return mixed.contains(name.lowercased()) && !m.isPercent && abs(v) <= 1 ? v * 100 : v
     }
 
     public struct Delta: Sendable, Equatable {
@@ -44,7 +56,7 @@ public struct ResearchComparison: Sendable, Equatable {
 
     /// Distance from the baseline, nil for the baseline itself.
     public func delta(_ task: ResearchTask, metric name: String) -> Delta? {
-        guard let baseline, baseline.id != task.id, let a = baseline.metric(name)?.number, let b = task.metric(name)?.number else { return nil }
+        guard let baseline, baseline.id != task.id, let a = number(baseline, name), let b = number(task, name) else { return nil }
         let d = b - a
         let up = goal.map { $0.metric.caseInsensitiveCompare(name) == .orderedSame ? $0.higherIsBetter : Self.higherIsBetter(name) } ?? Self.higherIsBetter(name)
         return Delta(value: d, relative: a == 0 ? nil : d / abs(a), better: d == 0 || Self.counters.contains(name.lowercased()) ? nil : (d > 0) == up)
@@ -121,7 +133,8 @@ public struct ResearchAgenda: Sendable, Equatable {
             }
             let mine = tasks.filter { $0.project == p.name }
             if !mine.contains(where: { $0.status == .running || $0.status == .queued }) {
-                let days = calendar.dateComponents([.day], from: Self.lastActivity(p, tasks: mine), to: now).day ?? 0
+                // Whole days on the calendar, like every other day count.
+                let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: Self.lastActivity(p, tasks: mine)), to: calendar.startOfDay(for: now)).day ?? 0
                 if days >= Self.quietDays { stalled.append(Stall(project: p, reason: .quiet(days: days))) }
                 else if p.stage != .review, p.openTodos.isEmpty { stalled.append(Stall(project: p, reason: .noNextStep)) }
             }

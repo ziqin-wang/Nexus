@@ -41,7 +41,7 @@ struct DashboardView: View {
             ? LP("%@ critical issue needs attention", "%@ critical issues need attention", critical)
             : (warnings > 0 ? LP("%@ warning to review", "%@ warnings to review", warnings) : L("No active alerts"))
         return VStack(alignment: .leading, spacing: 3) {
-            Text(Date.now.formatted(.nxDateTime.weekday(.wide).month(.wide).day())).font(NX.Font.pageTitle)
+            Text(container.now.formatted(.nxDateTime.weekday(.wide).month(.wide).day())).font(NX.Font.pageTitle)
             HStack(spacing: 6) {
                 StatusDot(tone: tone)
                 Text(headline).font(NX.Font.body).foregroundStyle(NX.textSecondary)
@@ -344,7 +344,7 @@ struct GPUCell: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
-        .help(L("Utilisation %@ · VRAM %@", utilization.map { "\(Int($0))%" } ?? "—", memory.map { NXFormat.percent($0) } ?? "—"))
+        .help(L("Utilisation %@ · VRAM %@", utilization.map { NXFormat.percent($0 / 100) } ?? "—", memory.map { NXFormat.percent($0) } ?? "—"))
     }
 }
 
@@ -383,7 +383,7 @@ struct GPUCapacityCard: View {
                     MetricBlock(label: L("GPUs reporting"), value: "\(summary.total)")
                     MetricBlock(label: L("Busy"), value: "\(summary.busy)")
                     MetricBlock(label: L("Idle"), value: "\(summary.idle)")
-                    MetricBlock(label: L("Avg utilisation"), value: summary.averageUtilization.map { "\(Int($0))" } ?? "—", unit: "%")
+                    MetricBlock(label: L("Avg utilisation"), value: summary.averageUtilization.map { "\(Int($0.rounded()))" } ?? "—", unit: "%")
                     MetricBlock(label: L("VRAM in use"), value: summary.memoryTotalMiB > 0 ? NXFormat.percent(summary.memoryUsedMiB / summary.memoryTotalMiB) : "—")
                     Spacer()
                 }
@@ -492,7 +492,7 @@ struct RenewalsCard: View {
                         Text(L("per month")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                     }
                 }
-                ChargeStrip(days: 14, now: .now) { router.openSubscription($0) }.padding(.horizontal, -NX.Space.s)
+                ChargeStrip(days: 14, now: container.now) { router.openSubscription($0) }.padding(.horizontal, -NX.Space.s)
                 if upcoming.isEmpty {
                     Text(L("Nothing renews in the next 30 days.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
@@ -533,8 +533,8 @@ struct AIUsageCard: View {
 
     /// Local statistics: today's API-equivalent cost, 14 days by tool, live state.
     private func automatic(_ usage: LocalUsageStore) -> some View {
-        let today = UsageDashboard(usage.snapshot, range: .today)
-        let month = UsageDashboard(usage.snapshot, range: .days30)
+        let today = UsageDashboard(usage.snapshot, range: .today, now: container.now)
+        let month = UsageDashboard(usage.snapshot, range: .days30, now: container.now)
         let from = month.slots.suffix(14).first ?? month.first
         let points = month.points(.cost).filter { $0.start >= from }
         let latest = usage.snapshot.coverage.values.compactMap(\.last).max()
@@ -612,7 +612,7 @@ struct AIUsageCard: View {
     /// Without local collection: manually entered records, as before.
     private var manual: some View {
         let store = container.workspace.ai
-        let daily = AIUsageMath.daily(store.records, days: 14, now: Date())
+        let daily = AIUsageMath.daily(store.records, days: 14, now: container.now)
         let tools = Array(Set(daily.map(\.tool))).sorted()
         return Card(fillHeight: true) {
             VStack(alignment: .leading, spacing: NX.Space.m) {

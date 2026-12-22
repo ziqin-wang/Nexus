@@ -145,6 +145,26 @@ struct MathTests {
         guard case .unknown = AIUsageMath.remaining(AIQuota(tool: "T", label: "q", limit: 100, used: nil, provenance: .official)) else { Issue.record("unknown usage"); return }
     }
 
+    @Test func quotaFiguresExpireWithTheirPeriod() {
+        var q = AIQuota(tool: "T", label: "q", limit: 100, used: 90, provenance: .manualEntry, reset: .monthly(day: 1), updatedAt: d(2026, 2, 20))
+        #expect(!AIUsageMath.isOutdated(q, now: d(2026, 2, 27), calendar: cal) && AIUsageMath.isOutdated(q, now: d(2026, 3, 2), calendar: cal))
+        guard case .unknown = AIUsageMath.remaining(q, now: d(2026, 3, 2), calendar: cal) else { Issue.record("last month's figures"); return }
+        q.reset = .none
+        #expect(!AIUsageMath.isOutdated(q, now: d(2027, 3, 2), calendar: cal))
+    }
+
+    @Test func thirtyDaysAreTheSameDaysEverywhere() {
+        let now = cal.date(byAdding: .hour, value: 15, to: d(2026, 3, 31))!
+        let list = [-30, -29, 0, 1].map { AIUsageRecord(tool: "A", date: cal.date(byAdding: .hour, value: 24 * $0 + 20, to: d(2026, 3, 31))!, inputTokens: 1, outputTokens: 0, provenance: .manualEntry) }
+        #expect(AIUsageMath.summaries(list, days: 30, now: now, calendar: cal).first?.tokens == 2)
+        #expect(AIUsageMath.daily(list, days: 30, now: now, calendar: cal).map(\.tokens).reduce(0, +) == 2)
+    }
+
+    @Test func aBareDateIsThatDayHere() {
+        let day = AIUsageMath.parseCSV("2026-03-01,A,1,1,1,1").records.first?.date
+        #expect(day.map { Calendar.current.dateComponents([.year, .month, .day], from: $0) } == DateComponents(year: 2026, month: 3, day: 1))
+    }
+
     @Test func csvImportSkipsInvalidAndRefusesSimulatedProvenance() {
         let csv = """
         date,tool,requests,input_tokens,output_tokens,minutes,provenance,note

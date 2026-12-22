@@ -13,7 +13,7 @@ struct SubscriptionCalendar: View {
     private var calendar: Calendar { NXLocalization.shared.calendar }
 
     var body: some View {
-        let now = Date(), start = calendar.dateInterval(of: .month, for: month)?.start ?? month
+        let now = container.now, start = calendar.dateInterval(of: .month, for: month)?.start ?? month
         let end = calendar.date(byAdding: .month, value: 1, to: start) ?? start
         let subs = container.workspace.subscriptions.subscriptions
         let charges = SubscriptionMath.charges(subs, from: start, to: end, now: now, calendar: calendar).filter { $0.date < end }
@@ -22,7 +22,7 @@ struct SubscriptionCalendar: View {
         let days = calendar.range(of: .day, in: .month, for: start)?.count ?? 30
         let weeks = (lead + days + 6) / 7
         VStack(spacing: 0) {
-            header(start, total(charges), charges.filter { !$0.isExpiry }.count)
+            header(start, charges, current: calendar.isDate(start, equalTo: now, toGranularity: .month))
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { i in
                     Text(calendar.shortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + i) % 7]).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
@@ -52,10 +52,13 @@ struct SubscriptionCalendar: View {
         .background(NX.canvas)
     }
 
-    private func header(_ start: Date, _ total: String, _ count: Int) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: NX.Space.m) {
+    private func header(_ start: Date, _ charges: [SubscriptionMath.Charge], current: Bool) -> some View {
+        let due = charges.filter(\.isDue), paid = charges.filter(\.isPaid)
+        /// The running month says how much of it is still to come.
+        let rest = !current || paid.isEmpty ? "" : " · " + (due.isEmpty ? L("all paid") : L("%@ still due", total(due)))
+        return HStack(alignment: .firstTextBaseline, spacing: NX.Space.m) {
             Text(NXFormat.monthYear(start)).font(NX.Font.pageTitle).contentTransition(.numericText())
-            Text(count == 0 ? L("No charges") : total).font(NX.Font.body).foregroundStyle(NX.textSecondary).monospacedDigit()
+            Text(due.isEmpty && paid.isEmpty ? L("No charges") : total(charges) + rest).font(NX.Font.body).foregroundStyle(NX.textSecondary).monospacedDigit()
             Spacer()
             HStack(spacing: 2) {
                 Button { step(-1) } label: { Image(systemName: "chevron.left") }.keyboardShortcut(.leftArrow, modifiers: .command).accessibilityLabel(L("Previous month"))
@@ -150,7 +153,7 @@ private struct ChargeEntry: View {
             .font(NX.Font.caption).lineLimit(1)
             .padding(.horizontal, 4)
             .frame(height: 19)
-            .opacity(isPast ? 0.6 : 1)
+            .opacity(isPast || charge.isPaid ? 0.6 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -174,7 +177,7 @@ struct SubscriptionAnalysis: View {
     var body: some View {
         let store = container.workspace.subscriptions
         let summary = store.summary(rates: container.settings.exchangeRates)
-        let current = store.subscriptions.filter { $0.status(now: .now) == .active }
+        let current = store.subscriptions.filter { $0.status(now: container.now) == .active }
         let ranked = current.compactMap { s in summary.converted(SubscriptionMath.yearlyCost(s), s.currency).map { (s, $0) } }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
         Page(maxWidth: 980, spacing: 32) {
             VStack(alignment: .leading, spacing: NX.Space.m) {
@@ -297,11 +300,15 @@ struct SubscriptionAnalysis: View {
 private struct SpendingChart: View {
     var months: [SubscriptionSummary.Month]
     var currency: String
+    @Environment(AppContainer.self) private var container
     @State private var hovered: Date?
 
     var body: some View {
         let selected = hovered.flatMap { h in months.first { Calendar.current.isDate($0.month, equalTo: h, toGranularity: .month) } }
         let top = max(1, months.map(\.total.doubleValue).max() ?? 1)
+        // Every other month, counted so that the current one has its name.
+        let current = months.firstIndex { Calendar.current.isDate($0.month, equalTo: container.now, toGranularity: .month) } ?? 0
+        let named = months.indices.filter { ($0 - current) % 2 == 0 }.map { months[$0].month }
         Chart {
             ForEach(months) { m in
                 let paid = m.paid.doubleValue, total = m.total.doubleValue
@@ -330,11 +337,16 @@ private struct SpendingChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .stride(by: .month, count: 2)) { v in
-                AxisValueLabel(centered: true) {
+            AxisMarks(values: named.map { slotMiddle($0, .month) }) { v in
+                AxisValueLabel(anchor: .top) {
                     if let d = v.as(Date.self) {
-                        let now = Calendar.current.isDate(d, equalTo: .now, toGranularity: .month)
-                        Text(d.formatted((Calendar.current.component(.month, from: d) == 1 ? Date.FormatStyle.dateTime.year() : .dateTime.month(.abbreviated)).locale(NXLocalization.shared.locale))).font(.system(size: 10, weight: now ? .semibold : .regular)).foregroundStyle(now ? NX.textPrimary : NX.textTertiary)
+                        let now = Calendar.current.isDate(d, equalTo: container.now, toGranularity: .month)
+                        let newYear = v.index == 0 || !Calendar.current.isDate(d, equalTo: named[v.index - 1], toGranularity: .year)
+                        VStack(spacing: 1) {
+                            Text(d.formatted(.nxDateTime.month(.abbreviated))).font(.system(size: 10, weight: now ? .semibold : .regular)).foregroundStyle(now ? NX.textPrimary : NX.textTertiary)
+                            Text(newYear ? d.formatted(.nxDateTime.year()) : " ").font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+                        }
+                        .fixedSize()
                     }
                 }
             }

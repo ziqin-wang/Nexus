@@ -190,6 +190,12 @@ public final class ResearchStore {
     private func applyTransition(from old: ResearchStatus, to task: ResearchTask) -> ResearchTask {
         var t = task
         let now = clock.now
+        if t.status == .paused {
+            t.pausedAt = now
+        } else if let since = t.pausedAt {
+            t.pausedSeconds = (t.pausedSeconds ?? 0) + max(0, now.timeIntervalSince(since))
+            t.pausedAt = nil
+        }
         if t.status == .running, t.startedAt == nil { t.startedAt = now }
         if t.status.isFinished, t.endedAt == nil { t.endedAt = now }
         if !t.status.isFinished { t.endedAt = nil }

@@ -220,6 +220,7 @@ struct RunRow: View {
         .contextMenu { ExperimentActions(task: task) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { router.research.selection = task.id }
     }
 
     private func caption(_ overdue: Bool) -> String {

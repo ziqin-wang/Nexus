@@ -116,17 +116,15 @@ struct AddSubscriptionSheet: View {
     private func amount(_ one: SubscriptionCapture) -> Decimal? { price.map { MoneyInput.parse($0, code: currency ?? one.currency) } ?? one.price }
 
     private func next(_ one: SubscriptionCapture) -> Date {
-        if let date { return date }
-        if let cycle, !one.hasDate, one.trialEnds == nil { return cycle.advance(Calendar.current.startOfDay(for: .now)) }
-        return one.nextRenewal
+        date ?? (cycle.map { one.billed($0, now: .now) } ?? one).nextRenewal
     }
 
     private func add(_ one: SubscriptionCapture?) {
-        guard let one, !one.name.isEmpty, let amount = amount(one) else { return }
+        guard let line = one, !line.name.isEmpty, let amount = amount(line) else { return }
+        let one = cycle.map { line.billed($0, now: .now) } ?? line
         var s = one.subscription(existing: store.categories)
         s.price = amount
         s.currency = currency ?? s.currency
-        s.cycle = cycle ?? s.cycle
         s.nextRenewal = next(one)
         if date != nil {
             if s.trialEnds != nil { s.trialEnds = s.nextRenewal } else { s.startDate = min(s.startDate, s.cycle.advance(s.nextRenewal, by: -1)) }

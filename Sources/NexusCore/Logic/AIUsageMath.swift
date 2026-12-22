@@ -30,8 +30,9 @@ public enum AIUsageMath {
     public static func daily(_ records: [AIUsageRecord], days: Int, now: Date, calendar: Calendar = .current) -> [DailyUsage] {
         let today = calendar.startOfDay(for: now)
         guard let start = calendar.date(byAdding: .day, value: -(days - 1), to: today) else { return [] }
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         var map: [String: DailyUsage] = [:]
-        for r in records where r.date >= start {
+        for r in records where r.date >= start && r.date < end {
             let day = calendar.startOfDay(for: r.date)
             let key = "\(day.timeIntervalSince1970)-\(r.tool)"
             var u = map[key] ?? DailyUsage(day: day, tool: r.tool, tokens: 0, requests: 0, minutes: 0)
@@ -46,8 +47,9 @@ public enum AIUsageMath {
     public static func weekly(_ records: [AIUsageRecord], weeks: Int, now: Date, calendar: Calendar = .current) -> [DailyUsage] {
         guard let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
               let start = calendar.date(byAdding: .weekOfYear, value: -(weeks - 1), to: thisWeek) else { return [] }
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         var map: [String: DailyUsage] = [:]
-        for r in records where r.date >= start {
+        for r in records where r.date >= start && r.date < end {
             guard let week = calendar.dateInterval(of: .weekOfYear, for: r.date)?.start else { continue }
             let key = "\(week.timeIntervalSince1970)-\(r.tool)"
             var u = map[key] ?? DailyUsage(day: week, tool: r.tool, tokens: 0, requests: 0, minutes: 0)
@@ -59,9 +61,12 @@ public enum AIUsageMath {
         return map.values.sorted { ($0.day, $0.tool) < ($1.day, $1.tool) }
     }
 
-    public static func summaries(_ records: [AIUsageRecord], since: Date) -> [ToolSummary] {
+    /// The last `days` days including today: the same days as `daily`.
+    public static func summaries(_ records: [AIUsageRecord], days: Int, now: Date, calendar: Calendar = .current) -> [ToolSummary] {
+        let today = calendar.startOfDay(for: now)
+        guard let since = calendar.date(byAdding: .day, value: -(days - 1), to: today), let end = calendar.date(byAdding: .day, value: 1, to: today) else { return [] }
         var map: [String: ToolSummary] = [:]
-        for r in records where r.date >= since {
+        for r in records where r.date >= since && r.date < end {
             var s = map[r.tool] ?? ToolSummary(tool: r.tool, requests: 0, tokens: 0, minutes: 0, provenances: [], lastActivity: nil)
             s.requests += r.requests ?? 0
             s.tokens += r.totalTokens ?? 0
@@ -73,9 +78,16 @@ public enum AIUsageMath {
         return map.values.sorted { $0.tokens > $1.tokens }
     }
 
-    public static func remaining(_ q: AIQuota) -> QuotaRemaining {
-        guard let limit = q.limit, limit > 0 else { return .unknown(reason: "No limit recorded") }
-        guard let used = q.used else { return .unknown(reason: "Usage against this quota is unknown") }
+    /// Whether the quota started over after its figures were entered.
+    public static func isOutdated(_ q: AIQuota, now: Date, calendar: Calendar = .current) -> Bool {
+        guard let entered = q.updatedAt, let reset = nextReset(q.reset, after: entered, calendar: calendar) else { return false }
+        return reset <= now
+    }
+
+    public static func remaining(_ q: AIQuota, now: Date = Date(), calendar: Calendar = .current) -> QuotaRemaining {
+        guard let limit = q.limit, limit > 0 else { return .unknown(reason: L("No limit recorded")) }
+        guard let used = q.used else { return .unknown(reason: L("Usage against this quota is unknown")) }
+        if isOutdated(q, now: now, calendar: calendar) { return .unknown(reason: L("The quota was reset after these figures were entered")) }
         let rem = max(0, limit - used)
         switch q.provenance {
         case .official:
@@ -83,7 +95,7 @@ public enum AIUsageMath {
         case .manualEntry, .imported:
             return .userTracked(remaining: rem, fraction: rem / limit)
         case .localStatistics, .estimated, .unknown, .simulated:
-            return .unknown(reason: "\(q.provenance.title) figures cannot establish server-side remaining quota")
+            return .unknown(reason: L("%@ figures cannot establish server-side remaining quota", q.provenance.title))
         }
     }
 
@@ -109,6 +121,8 @@ public enum AIUsageMath {
         var skipped = 0
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withFullDate]
+        // A bare date means that day here, not in Greenwich.
+        iso.timeZone = .current
         let isoFull = ISO8601DateFormatter()
         for (i, raw) in text.split(whereSeparator: \.isNewline).enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)

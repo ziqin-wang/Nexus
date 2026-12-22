@@ -18,6 +18,8 @@ public struct SubscriptionCapture: Equatable, Sendable {
     public var service: KnownService?
     /// What was actually stated, so the preview can tell facts from defaults.
     public var hasDate = false
+    /// The day that was stated: the next charge, or the first one when it lies in the past.
+    private var date: Date?
     public var hasCycle = false
 
     public init(_ raw: String, defaultCurrency: String, now: Date, calendar: Calendar = .current) {
@@ -105,16 +107,9 @@ public struct SubscriptionCapture: Equatable, Sendable {
         if let found = NaturalDate.extract(text, now: now, calendar: calendar, anywhere: true) {
             text = found.remainder
             hasDate = true
-            if found.date < today {
-                startDate = found.date
-                nextRenewal = SubscriptionMath.upcomingDate(from: found.date, cycle: cycle, now: now, calendar: calendar)
-            } else {
-                nextRenewal = found.date
-                startDate = cycle.advance(found.date, by: -1, calendar: calendar)
-            }
-        } else {
-            nextRenewal = cycle.advance(today, calendar: calendar)
+            date = found.date
         }
+        (startDate, nextRenewal) = Self.dates(date, cycle: cycle, now: now, calendar: calendar)
         if let trialEnds {
             startDate = today
             nextRenewal = trialEnds
@@ -134,6 +129,21 @@ public struct SubscriptionCapture: Equatable, Sendable {
         } else {
             name = text
         }
+    }
+
+    private static func dates(_ stated: Date?, cycle: BillingCycle, now: Date, calendar: Calendar) -> (start: Date, next: Date) {
+        let today = calendar.startOfDay(for: now)
+        guard let stated else { return (today, cycle.advance(today, calendar: calendar)) }
+        return stated < today ? (stated, SubscriptionMath.upcomingDate(from: stated, cycle: cycle, now: now, calendar: calendar))
+            : (cycle.advance(stated, by: -1, calendar: calendar), stated)
+    }
+
+    /// The same line read with another cycle, which moves the dates that were worked out from it.
+    public func billed(_ other: BillingCycle, now: Date, calendar: Calendar = .current) -> SubscriptionCapture {
+        var copy = self
+        copy.cycle = other
+        if trialEnds == nil { (copy.startDate, copy.nextRenewal) = Self.dates(date, cycle: other, now: now, calendar: calendar) }
+        return copy
     }
 
     /// - Parameter existing: categories already in use, preferred over the built-in English key.

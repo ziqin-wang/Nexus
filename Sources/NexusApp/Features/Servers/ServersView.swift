@@ -498,7 +498,7 @@ struct GPURow: View {
     private var utilisation: some View {
         HStack(spacing: 8) {
             MeterBar(fraction: gpu.utilization.map { $0 / 100 }, color: NX.data, height: 5)
-            Text(gpu.utilization.map { "\(Int($0))%" } ?? "—").font(NX.Font.captionMedium).monospacedDigit().frame(width: 36, alignment: .trailing)
+            Text(gpu.utilization.map { NXFormat.percent($0 / 100) } ?? "—").font(NX.Font.captionMedium).monospacedDigit().frame(width: 36, alignment: .trailing)
         }
     }
 

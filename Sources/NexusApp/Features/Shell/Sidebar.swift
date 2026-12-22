@@ -77,7 +77,8 @@ struct Sidebar: View {
 
     /// Only what waits for the user: something is down, due or unread.
     private func badge(for module: AppModule) -> Text? {
-        let w = container.workspace
+        // Read so that the counts follow midnight.
+        let w = container.workspace, _ = container.now
         func count(_ n: Int, _ color: Color? = nil) -> Text? {
             guard n > 0 else { return nil }
             let text = Text("\(n)").monospacedDigit()

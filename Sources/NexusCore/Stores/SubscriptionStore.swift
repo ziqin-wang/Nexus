@@ -41,6 +41,11 @@ public final class SubscriptionStore {
                     var history = old.priceHistory.sorted { $0.date < $1.date }
                     // The price in effect now is the last one that has already started.
                     let k = history.lastIndex { $0.date <= clock.now } ?? 0
+                    let since = history.isEmpty ? .distantPast : Calendar.current.startOfDay(for: history[k].date)
+                    // Payments written down at the wrong price are corrected with it.
+                    valid.payments = valid.payments?.map { p in
+                        p.date >= since && p.amount == old.price && p.currency == old.currency ? PaymentRecord(date: p.date, amount: valid.price, currency: valid.currency) : p
+                    }
                     if history.isEmpty { history = [PricePoint(date: valid.startDate, amount: valid.price)] }
                     else { history[k].amount = valid.price; history[k].currency = nil }
                     if old.currency != valid.currency { for j in history.indices where j != k { history[j].currency = history[j].currency ?? old.currency } }
@@ -53,16 +58,41 @@ public final class SubscriptionStore {
                         return copy
                     }
                     valid.priceHistory = base + [PricePoint(date: date, amount: valid.price)]
+                    // What was already paid today was paid at the old price.
+                    if Calendar.current.isDate(date, inSameDayAs: clock.now), let paid = SubscriptionMath.paidSoFar(old, now: clock.now).last,
+                       Calendar.current.isDate(paid.date, inSameDayAs: clock.now), !(old.payments ?? []).contains(where: { Calendar.current.isDate($0.date, inSameDayAs: clock.now) }) {
+                        valid.payments = (valid.payments ?? []) + [paid]
+                    }
                     // A price that starts later is recorded now and takes effect on its day.
                     if date > clock.now, old.currency == valid.currency { valid.price = old.price }
                 }
             }
+            carryOver(old, into: &valid, corrected: edit == .correction)
             subscriptions[i] = valid
         } else {
             if valid.priceHistory.count <= 1 { valid.priceHistory = [PricePoint(date: valid.startDate, amount: valid.price)] }
             subscriptions.append(valid)
         }
         doc.save(subscriptions)
+    }
+
+    /// Another cycle, next date or way of renewing applies from now on.
+    private func carryOver(_ old: Subscription, into s: inout Subscription, corrected: Bool) {
+        let now = clock.now, newCycle = old.cycle != s.cycle
+        guard newCycle || old.autoRenew != s.autoRenew || old.nextRenewal != s.nextRenewal else { return }
+        let next = SubscriptionMath.nextRenewal(old, now: min(now, s.cancelledAt ?? s.pausedAt ?? now))
+        let moved = old.nextRenewal != s.nextRenewal
+        // Prices and the start date may be edited in the same go, and those do reach back.
+        var before = s
+        (before.cycle, before.autoRenew, before.nextRenewal) = (old.cycle, old.autoRenew, old.nextRenewal)
+        // The stored date may be long past; the coming one is what the new settings start from.
+        if !moved { s.nextRenewal = next }
+        guard newCycle, corrected else { return SubscriptionMath.keepPast(of: before, in: &s, now: now) }
+        // A cycle typed wrong was never true: the dates are counted again from the start.
+        let first = old.trialEnds ?? old.startDate
+        if !moved, Calendar.current.isDate(next, inSameDayAs: SubscriptionMath.upcomingDate(from: first, cycle: old.cycle, now: now)) {
+            s.nextRenewal = SubscriptionMath.upcomingDate(from: first, cycle: s.cycle, now: now)
+        }
     }
 
     /// Puts an earlier version back: undo for every action below.
@@ -124,18 +154,37 @@ public final class SubscriptionStore {
     @discardableResult
     public func resume(_ id: UUID) -> Subscription? {
         change(id) { s in
-            let now = clock.now, today = Calendar.current.startOfDay(for: now)
-            if let since = s.cancelledAt ?? s.pausedAt, since < now {
-                s.gaps = (s.gaps ?? []) + [DateInterval(start: since, end: max(since, today))]
+            let calendar = Calendar.current, now = clock.now, today = calendar.startOfDay(for: now)
+            let before = s, since = s.cancelledAt ?? s.pausedAt
+            /// What came next when it stopped: the period paid for ran until then.
+            let next = SubscriptionMath.nextRenewal(s, now: min(since ?? now, now))
+            if let since {
+                // A charge still due on the day it stopped was never made.
+                let start = calendar.isDate(next, inSameDayAs: since) ? calendar.startOfDay(for: since) : since
+                if start < today { s.gaps = (s.gaps ?? []) + [DateInterval(start: start, end: today)] }
             }
-            if s.cancelledAt != nil { s.endDate = nil }
+            if s.cancelledAt != nil || (s.endDate.map { $0 < today } ?? false) { s.endDate = nil }
             s.cancelledAt = nil
             s.pausedAt = nil
             s.isActive = true
-            if s.nextRenewal < today {
-                s.payments = (s.payments ?? []) + [PaymentRecord(date: now, amount: s.price, currency: s.currency)]
+            if next < today {
                 s.nextRenewal = s.cycle.advance(today)
+                SubscriptionMath.keepPast(of: before, in: &s, now: now)
+                s.payments = (s.payments ?? []) + [PaymentRecord(date: now, amount: s.price, currency: s.currency)]
+            } else {
+                s.nextRenewal = next
             }
+        }
+    }
+
+    /// The trial is over before its day: the first charge is made today.
+    @discardableResult
+    public func endTrial(_ id: UUID) -> Subscription? {
+        change(id) { s in
+            let today = Calendar.current.startOfDay(for: clock.now)
+            s.trialEnds = today
+            s.nextRenewal = s.cycle.advance(today)
+            s.countsUntil = nil
         }
     }
 
@@ -145,7 +194,7 @@ public final class SubscriptionStore {
         change(id) { s in
             let now = clock.now, today = Calendar.current.startOfDay(for: now)
             s.payments = (s.payments ?? []) + [PaymentRecord(date: now, amount: s.price, currency: s.currency)]
-            let next = s.cycle.advance(s.nextRenewal)
+            let next = SubscriptionMath.following(s)
             // Lapsed for longer than a cycle: the new period starts today.
             s.nextRenewal = next > today ? next : s.cycle.advance(today)
             if let end = s.endDate, end < s.nextRenewal { s.endDate = nil }
@@ -187,7 +236,7 @@ public final class SubscriptionStore {
         for u in SubscriptionMath.upcoming(subscriptions, within: 60, now: now) {
             let s = u.subscription
             guard let lead = s.reminderDays.sorted().first(where: { u.daysAway <= $0 }) else { continue }
-            var args: [LocalizedText.Arg] = [.raw(NXFormat.currency(s.price, code: s.currency)), .nested(LocalizedText(s.cycle.englishTitle))]
+            var args: [LocalizedText.Arg] = [.raw(NXFormat.currency(s.myPrice, code: s.currency)), .nested(LocalizedText(s.cycle.englishTitle))]
             args.append(.raw(s.paymentNote.isEmpty ? "" : " · \(s.paymentNote)"))
             post(EventDraft(category: .subscriptionDue, severity: u.daysAway <= 1 ? .warning : .info,
                             title: Self.reminder(s, trial: s.status(now: now) == .trial, days: u.daysAway),

@@ -39,25 +39,42 @@ public enum SubscriptionMath {
         return status == .active || status == .trial
     }
 
-    private static func occurrence(_ s:Subscription, index:Int, calendar:Calendar) -> Date {
-        if s.cycle.advance(s.startDate,calendar:calendar) == s.nextRenewal {
-            return s.cycle.advance(s.startDate,by:index+1,calendar:calendar)
+    /// The dates that follow `nextRenewal`. Counting from the start date, where it fits, keeps the
+    /// 31st through shorter months.
+    private struct Schedule {
+        var base: Date
+        var offset: Int
+        var cycle: BillingCycle
+        var calendar: Calendar
+
+        init(_ s: Subscription, _ calendar: Calendar) {
+            (base, offset, cycle, self.calendar) = (s.nextRenewal, 0, s.cycle, calendar)
+            var n = max(1, skippable(s.cycle, from: s.startDate, to: s.nextRenewal, calendar: calendar))
+            while n < 20_000 {
+                let d = s.cycle.advance(s.startDate, by: n, calendar: calendar)
+                if calendar.isDate(d, inSameDayAs: s.nextRenewal) { (base, offset) = (s.startDate, n) }
+                if d >= s.nextRenewal { break }
+                n += 1
+            }
         }
-        return s.cycle.advance(s.nextRenewal,by:index,calendar:calendar)
+
+        /// 0 is `nextRenewal` itself.
+        func date(_ i: Int) -> Date { cycle.advance(base, by: offset + i, calendar: calendar) }
     }
 
     /// The next renewal on or after `now`. Auto-renewing subscriptions roll forward;
     /// others keep their stored date (which may be in the past = expired).
     public static func nextRenewal(_ s: Subscription, now: Date, calendar: Calendar = .current) -> Date {
-        guard s.autoRenew else { return s.nextRenewal }
-        var date = s.nextRenewal
-        var guardCount = 0
-        while date < calendar.startOfDay(for: now), guardCount < 50_000 {
-            date = occurrence(s,index:guardCount+1,calendar:calendar)
-            guardCount += 1
-        }
-        return date
+        let today = calendar.startOfDay(for: now)
+        guard s.autoRenew, s.nextRenewal < today else { return s.nextRenewal }
+        let schedule = Schedule(s, calendar)
+        var i = max(1, skippable(s.cycle, from: s.nextRenewal, to: today, calendar: calendar))
+        while i < 50_000, schedule.date(i) < today { i += 1 }
+        return schedule.date(i)
     }
+
+    /// The date after `nextRenewal`.
+    static func following(_ s: Subscription, calendar: Calendar = .current) -> Date { Schedule(s, calendar).date(1) }
 
     /// What running subscriptions cost me. Trials do not count until they are charged.
     public static func totalsByCurrency(_ subs: [Subscription], now: Date) -> [CurrencyTotals] {
@@ -111,57 +128,87 @@ public enum SubscriptionMath {
         public var currency: String
         /// A plan that has to be renewed by hand runs out on this day; nothing is charged by itself.
         public var isExpiry: Bool
-        public var id: String { "\(subscription.id)-\(Int(date.timeIntervalSince1970))" }
+        /// Already charged. A charge of today counts as paid once the next one lies on a later day,
+        /// and as still due while it is itself the next one.
+        public var isPaid: Bool
+        public var isDue: Bool { !isPaid && !isExpiry }
+        public var id: String { "\(subscription.id)-\(Int(date.timeIntervalSince1970))-\(isPaid)" }
     }
 
-    /// Every charge of `s` in [from, to). Past ones count from the start date, coming ones from the
-    /// next renewal, so moving the next date never rewrites the past. Cancelled and paused time is free.
+    /// Every charge of `s` in [from, to). Up to `nextRenewal` they are counted from the start date, from
+    /// there on they follow it, so the dates never shift as time goes by. Stopped and paused time is free.
     public static func charges(_ s: Subscription, from: Date, to: Date, now: Date, calendar: Calendar = .current) -> [Charge] {
         let today = calendar.startOfDay(for: now)
         let status = s.status(now: now, calendar: calendar)
         let first = calendar.startOfDay(for: s.trialEnds ?? s.startDate)
-        /// Nothing is charged after this moment.
-        let stop: Date? = s.cancelledAt ?? s.pausedAt ?? (s.isActive ? nil : s.endDate ?? .distantPast)
-        var paid = Set<Date>()
+        var days: [Date: Bool] = [:]
         if s.autoRenew {
             let next = calendar.startOfDay(for: nextRenewal(s, now: now, calendar: calendar))
-            let previous = s.cycle.advance(next, by: -1, calendar: calendar)
-            let half = previous.addingTimeInterval(next.timeIntervalSince(previous) / 2)
+            let anchor = calendar.startOfDay(for: s.nextRenewal), schedule = Schedule(s, calendar)
+            let previous = s.cycle.advance(anchor, by: -1, calendar: calendar)
+            let half = previous.addingTimeInterval(anchor.timeIntervalSince(previous) / 2)
+            let limit = min(anchor, s.countsUntil ?? .distantFuture)
             var n = skippable(s.cycle, from: first, to: from, calendar: calendar)
             while n < 20_000 {
                 let d = calendar.startOfDay(for: s.cycle.advance(first, by: n, calendar: calendar))
-                guard d < to, d <= today else { break }
+                guard d < to, d < limit, d <= today else { break }
                 // Close to the next renewal means the billing day was moved, not that both were charged.
-                if n == 0 || d <= half || d == next || status != .active { paid.insert(d) }
+                if n == 0 || d <= half { days[d] = true }
                 n += 1
             }
-            if status == .active || status == .trial {
-                var i = 0
-                var d = calendar.startOfDay(for: s.nextRenewal)
-                while d < to, i < 50_000 {
-                    if d >= today, d >= first { paid.insert(d) }
-                    i += 1
-                    d = calendar.startOfDay(for: occurrence(s, index: i, calendar: calendar))
-                }
+            var i = 0
+            while i < 50_000 {
+                let d = calendar.startOfDay(for: schedule.date(i))
+                guard d < to else { break }
+                if d >= first { days[d] = d < next }
+                i += 1
             }
-        } else {
-            paid.insert(first)
+        } else if first < s.countsUntil ?? .distantFuture {
+            days[first] = first <= today
         }
-        paid.subtract((s.payments ?? []).map { calendar.startOfDay(for: $0.date) })
-        var out = paid.filter { d in
-            d >= from && d < to && (stop.map { d <= $0 } ?? true) && !(s.gaps ?? []).contains { $0.start <= d && d < $0.end }
-        }.map { d -> Charge in
-            let point = s.priceHistory.sorted { $0.date < $1.date }.last { calendar.startOfDay(for: $0.date) <= d }
-            return Charge(subscription: s, date: d, amount: s.mine(point?.amount ?? s.price(on: d)), currency: point?.currency ?? s.currency, isExpiry: false)
+        // Nothing is charged after it stopped, nor what was still due at that moment.
+        if let stop = s.cancelledAt ?? s.pausedAt ?? (s.isActive ? nil : s.endDate ?? .distantPast) {
+            let open = s.autoRenew ? calendar.startOfDay(for: nextRenewal(s, now: stop, calendar: calendar)) : .distantFuture
+            days = days.filter { $0.key <= stop && $0.key < open }
         }
-        for p in s.payments ?? [] where p.date >= from && p.date < to {
-            out.append(Charge(subscription: s, date: calendar.startOfDay(for: p.date), amount: s.mine(p.amount), currency: p.currency, isExpiry: false))
+        for p in s.payments ?? [] { days[calendar.startOfDay(for: p.date)] = nil }
+        let history = s.priceHistory.sorted { $0.date < $1.date }
+        var out = days.filter { d, _ in
+            d >= from && d < to && !(s.gaps ?? []).contains { $0.start <= d && d < $0.end }
+        }.map { d, paid -> Charge in
+            let point = history.last { calendar.startOfDay(for: $0.date) <= d }
+            return Charge(subscription: s, date: d, amount: s.mine(point?.amount ?? s.price(on: d)), currency: point?.currency ?? s.currency, isExpiry: false, isPaid: paid)
+        }
+        for p in s.payments ?? [] {
+            let d = calendar.startOfDay(for: p.date)
+            if d >= from, d < to { out.append(Charge(subscription: s, date: d, amount: s.mine(p.amount), currency: p.currency, isExpiry: false, isPaid: true)) }
         }
         let expiry = calendar.startOfDay(for: s.nextRenewal)
         if !s.autoRenew, status.isCurrent, expiry >= from, expiry < to, expiry > first {
-            out.append(Charge(subscription: s, date: expiry, amount: s.myPrice, currency: s.currency, isExpiry: true))
+            out.append(Charge(subscription: s, date: expiry, amount: s.myPrice, currency: s.currency, isExpiry: true, isPaid: false))
         }
         return out.sorted { $0.date < $1.date }
+    }
+
+    /// What has been paid so far, at the full price rather than my part.
+    public static func paidSoFar(_ s: Subscription, now: Date, calendar: Calendar = .current) -> [PaymentRecord] {
+        var whole = s
+        whole.share = nil
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        return charges(whole, from: .distantPast, to: tomorrow, now: now, calendar: calendar).filter(\.isPaid)
+            .map { PaymentRecord(date: $0.date, amount: $0.amount, currency: $0.currency) }
+    }
+
+    /// `s` takes the place of `old` with another cycle, next date or way of renewing. That changes what
+    /// comes, never what was paid: where the new settings would tell another past, it is written down.
+    static func keepPast(of old: Subscription, in s: inout Subscription, now: Date, calendar: Calendar = .current) {
+        let paid = paidSoFar(old, now: now, calendar: calendar)
+        // A stopped plan keeps the date it had when it stopped: resuming looks at that one.
+        s.nextRenewal = nextRenewal(s, now: min(now, s.cancelledAt ?? s.pausedAt ?? now), calendar: calendar)
+        s.countsUntil = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+        guard paidSoFar(s, now: now, calendar: calendar) != paid else { return }
+        s.payments = paid
+        s.countsUntil = calendar.startOfDay(for: s.trialEnds ?? s.startDate)
     }
 
     public static func charges(_ subs: [Subscription], from: Date, to: Date, now: Date, calendar: Calendar = .current) -> [Charge] {
@@ -191,7 +238,7 @@ public enum SubscriptionMath {
             guard let start = calendar.date(byAdding: .month, value: -offset, to: thisMonth),
                   let end = calendar.date(byAdding: .month, value: 1, to: start) else { continue }
             var byCurrency: [String: Decimal] = [:]
-            for c in charges(subs, from: start, to: end, now: now, calendar: calendar) where !c.isExpiry && c.date <= now {
+            for c in charges(subs, from: start, to: end, now: now, calendar: calendar) where c.isPaid {
                 byCurrency[c.currency, default: 0] += c.amount
             }
             if byCurrency.isEmpty { out.append(MonthlySpend(month: start, currency: "—", amount: 0)) }
@@ -240,11 +287,13 @@ public struct SubscriptionSummary: Sendable, Equatable {
     public var yearly: Decimal = 0
     public var activeCount = 0
     public var trialCount = 0
+    /// Expired and neither renewed nor cancelled; not part of the monthly figure.
+    public var overdueCount = 0
     /// Added per month once the running trials are charged.
     public var afterTrials: Decimal = 0
-    /// Charges from today to the end of the month.
+    /// Charges not made yet, up to the end of the month.
     public var remainingThisMonth: Decimal = 0
-    /// Real charges of the coming twelve months, not an average.
+    /// Charges of the coming twelve months that are still to be made, not an average.
     public var nextYear: Decimal = 0
     /// Eleven months back, this one, and eleven ahead.
     public var months: [Month] = []
@@ -259,7 +308,7 @@ public struct SubscriptionSummary: Sendable, Equatable {
         let used = Set((current.isEmpty ? subs : current).map(\.currency))
         // One currency needs no conversion at all.
         currency = used.count == 1 ? used.first! : rates.baseCurrency
-        table = currency == rates.baseCurrency ? rates : ExchangeRates(baseCurrency: currency)
+        table = rates.rebased(to: currency)
         var missing = Set<String>()
         let table = self.table
         func convert(_ amount: Decimal, _ code: String) -> Decimal? {
@@ -278,6 +327,7 @@ public struct SubscriptionSummary: Sendable, Equatable {
             case .trial:
                 trialCount += 1
                 afterTrials += cost
+            case .overdue: overdueCount += 1
             default: break
             }
         }
@@ -289,17 +339,18 @@ public struct SubscriptionSummary: Sendable, Equatable {
 
         guard let thisMonth = calendar.dateInterval(of: .month, for: now), let from = calendar.date(byAdding: .month, value: -11, to: thisMonth.start),
               let to = calendar.date(byAdding: .month, value: 12, to: thisMonth.start), let yearAhead = calendar.date(byAdding: .year, value: 1, to: calendar.startOfDay(for: now)) else { return }
-        let today = calendar.startOfDay(for: now)
+        let charges = SubscriptionMath.charges(subs, from: from, to: max(to, yearAhead.addingTimeInterval(1)), now: now, calendar: calendar)
+        // Twelve months hold a yearly charge once: what is due today does not count again a year from now.
+        let today = calendar.startOfDay(for: now), dueToday = Set(charges.filter { $0.isDue && $0.date == today }.map(\.subscription.id))
         var buckets: [Date: Month] = [:]
-        for c in SubscriptionMath.charges(subs, from: from, to: max(to, yearAhead), now: now, calendar: calendar) where !c.isExpiry {
+        for c in charges where !c.isExpiry {
             guard let amount = convert(c.amount, c.currency), let month = calendar.dateInterval(of: .month, for: c.date)?.start else { continue }
-            let past = c.date < today
             if month < to {
-                buckets[month, default: Month(month: month, paid: 0, expected: 0)].paid += past ? amount : 0
-                buckets[month]!.expected += past ? 0 : amount
+                buckets[month, default: Month(month: month, paid: 0, expected: 0)].paid += c.isPaid ? amount : 0
+                buckets[month]!.expected += c.isPaid ? 0 : amount
             }
-            if !past, c.date < thisMonth.end { remainingThisMonth += amount }
-            if !past, c.date < yearAhead { nextYear += amount }
+            if c.isDue, c.date < thisMonth.end { remainingThisMonth += amount }
+            if c.isDue, c.date < yearAhead || (c.date == yearAhead && !dueToday.contains(c.subscription.id)) { nextYear += amount }
         }
         remainingThisMonth = remainingThisMonth.rounded()
         nextYear = nextYear.rounded()

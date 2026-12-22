@@ -244,7 +244,9 @@ struct LocalMonitorView: View {
                         .frame(width: 92, height: 92)
                         VStack(alignment: .leading, spacing: 0) {
                             KeyValueRow(L("State"), b.state.title)
-                            KeyValueRow(L("Time remaining"), b.minutesRemaining.map { NXFormat.duration(Double($0) * 60) } ?? L("Calculating…"))
+                            if b.state == .charging || b.state == .discharging {
+                                KeyValueRow(b.state == .charging ? L("Time until full") : L("Time remaining"), b.minutesRemaining.map { NXFormat.duration(Double($0) * 60) } ?? L("Calculating…"))
+                            }
                             KeyValueRow(L("Health"), b.healthFraction.map { L("%@ of design capacity", NXFormat.percent($0)) } ?? (b.condition ?? "—"))
                             KeyValueRow(L("Condition"), b.condition ?? "—")
                             KeyValueRow(L("Cycle count"), b.cycleCount.map(String.init) ?? "—")

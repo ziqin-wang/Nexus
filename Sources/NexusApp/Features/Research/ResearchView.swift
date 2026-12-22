@@ -140,7 +140,7 @@ private struct ResearchList: View {
     }
 
     private func projectRow(_ p: ResearchProject) -> some View {
-        let days = p.isActive ? p.nextMilestone?.daysLeft(now: .now) : nil
+        let days = p.isActive ? p.nextMilestone?.daysLeft(now: container.now) : nil
         return row(.project(p.id), p.name, symbol: nil, trailing: days.flatMap { $0 <= 60 ? ($0 < 0 ? L("late") : $0 == 0 ? L("today") : L("%@d", $0)) : nil }, urgent: (days ?? 99) <= 3)
             .help(p.nextMilestone.map { "\($0.title) · \(NXFormat.due($0.due ?? .now))" } ?? p.question)
             .contextMenu { ProjectActions(project: p) }
