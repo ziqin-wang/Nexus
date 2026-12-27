@@ -132,7 +132,7 @@ struct UsageQuality: View {
 
   private func maintenance(_ data: UsageSnapshot) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      SectionTitle(title: L("Index maintenance"), detail: data.scanned.map { L("Last full pass %@", NXFormat.relative($0)) })
+      SectionTitle(title: L("Index maintenance"), detail: data.scanned.map { L("Last updated %@", NXFormat.relative($0)) })
       if let error = store.error { Text(error).font(NX.Font.callout).foregroundStyle(NX.critical) }
       FlowLayout(spacing: NX.Space.s) {
         Button(L("Catch up now")) { store.refresh() }.disabled(!store.enabled || store.busy)

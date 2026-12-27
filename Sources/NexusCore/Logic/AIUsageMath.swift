@@ -19,7 +19,8 @@ public struct ToolSummary: Sendable, Equatable, Identifiable {
     public var id: String { tool }
 }
 
-/// Remaining quota is reported only when both limit and usage come from the provider.
+/// What remains of a quota: `known` from the provider's own figures, `userTracked` from figures typed in
+/// or imported. Any other source, a missing figure or a reset since then leaves it `unknown`.
 public enum QuotaRemaining: Sendable, Equatable {
     case known(remaining: Double, fraction: Double)
     case userTracked(remaining: Double, fraction: Double)

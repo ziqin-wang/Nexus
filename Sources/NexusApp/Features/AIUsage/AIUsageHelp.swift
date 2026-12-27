@@ -49,7 +49,7 @@ struct AIUsageHelpView: View {
                     }
                     section(L("Quotas and resets"), symbol: "gauge.with.dots.needle.67percent", [
                         L("Add a quota when a plan has a limit, such as messages per window or requests per month. Enter the limit and, if you know it, how much is used."),
-                        L("Remaining quota is shown only when both figures are marked “Official”. Local token counts never imply what the provider will still allow."),
+                        L("Remaining quota is shown for figures marked “Official”, and for “Manual” or “Imported” ones with the note “by your entries”. Local token counts never imply what the provider will still allow."),
                         L("The reset schedule is only a reminder of when the provider resets the limit; NEXUS does not reset anything itself."),
                     ])
                     VStack(alignment: .leading, spacing: 8) {

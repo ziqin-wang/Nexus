@@ -123,7 +123,7 @@ struct ManualUsageView: View {
                 }
             } else {
                 Notice(tone: .info, title: L("Where these numbers come from"),
-                       message: L("Every figure carries a source label. Local and manually entered usage never implies how much server-side quota remains; remaining quota is shown only when the provider's own figures were entered as official."),
+                       message: L("Every figure carries a source label. Remaining quota is marked “official” when it follows from the provider's own figures and “by your entries” when you typed them in or imported them; local statistics never imply how much server-side quota remains."),
                        actionTitle: L("Help documentation"), action: { showHelp = true })
                 summaryRow(now: now, tools: tools)
                 trendCard(now: now, tools: tools)
