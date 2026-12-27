@@ -6,7 +6,7 @@ Codex 交接于 2026-12-19　｜　macOS 14+ · Apple Silicon · Swift 6 · Swif
 
 ## 1. 接手前先保护工作区
 
-- 项目根目录为 `/Users/wangziqin/Nexus`，应用在 `build/NEXUS.app`。Git 基线为 `f028a25`。1.2.0 是工作区版本，尚未提交。写入本交接文档前有 38 个已跟踪文件修改、18 个未跟踪文件。新增采集器、价格表和测试都在未跟踪文件中，单看 `git diff` 会漏掉它们。不要执行清理或重置，也不要用旧压缩包覆盖工作区。
+- 项目根目录为 `/Users/wangziqin/Nexus`，应用在 `build.noindex/NEXUS.app`。Git 基线为 `f028a25`。1.2.0 是工作区版本，尚未提交。写入本交接文档前有 38 个已跟踪文件修改、18 个未跟踪文件。新增采集器、价格表和测试都在未跟踪文件中，单看 `git diff` 会漏掉它们。不要执行清理或重置，也不要用旧压缩包覆盖工作区。
 - 交接时逐文件核对过 1.2.0 源码包，包内 118 个文件与工作区完全一致。交接文档随后新增，单独提供。早期的 PROGRESS.md 和 ARCHITECTURE.md 仅作历史参考。
 - 应用默认使用 `~/Library/Application Support/NEXUS/`。其中 `Usage/` 存放自动统计，`Live/` 存放正式配置，`Simulation/` 存放模拟工作区。自动用量与本机指标跨模式共享。旧实例的 `.devdata` 另行保留，未迁移。不要让两个实例同时写入同一数据根目录。
 
@@ -20,10 +20,10 @@ git ls-files --others --exclude-standard
 Scripts/test.sh
 python3 Scripts/check_l10n.py
 Scripts/build_app.sh
-codesign --verify --deep --strict build/NEXUS.app
+codesign --verify --deep --strict build.noindex/NEXUS.app
 ```
 
-隔离 UI 测试可使用 `open -n build/NEXUS.app --args --data-dir "$(mktemp -d)"`。新数据目录没有个人配置或采集授权。验证真实用量时优先观察现有已授权实例。
+隔离 UI 测试可使用 `open -n build.noindex/NEXUS.app --args --data-dir "$(mktemp -d)"`。新数据目录没有个人配置或采集授权。验证真实用量时优先观察现有已授权实例。
 
 ## 2. 本轮更新与代码入口
 

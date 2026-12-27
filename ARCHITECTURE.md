@@ -7,7 +7,7 @@
   - `NexusApp`（executable，产品名 `NEXUS`）：SwiftUI 界面与 macOS 系统集成。
   - `NexusCoreTests`：Swift Testing。
 - Swift 6 语言模式（严格并发检查），最低 macOS 14，arm64。
-- `Scripts/build_app.sh` 将可执行文件组装为 `build/NEXUS.app`（Info.plist、图标、`en`/`zh-Hans` lproj），ad-hoc 签名并启用 Hardened Runtime。
+- `Scripts/build_app.sh` 将可执行文件组装为 `build.noindex/NEXUS.app`（Info.plist、图标、`en`/`zh-Hans` lproj），ad-hoc 签名并启用 Hardened Runtime。文件夹名以 `.noindex` 结尾，聚焦搜索就不会把构建产物和备份当成应用列出来。
 - 开发环境仅有 Command Line Tools：SwiftData 宏不可用，因此持久化使用 JSON + SQLite；`swift test` 在 CLT 下不执行 Swift Testing，`Scripts/test.sh` 通过一个小型运行器加载测试包。
 
 ## 2. 分层

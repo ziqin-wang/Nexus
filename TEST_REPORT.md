@@ -10,7 +10,7 @@
 Scripts/test.sh
 python3 Scripts/check_l10n.py
 Scripts/build_app.sh
-codesign --verify --deep --strict build/NEXUS.app
+codesign --verify --deep --strict build.noindex/NEXUS.app
 ```
 
 | 检查 | 结果 |

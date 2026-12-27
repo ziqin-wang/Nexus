@@ -1,11 +1,14 @@
 #!/bin/bash
-# Builds build/NEXUS.app (arm64, ad-hoc signed). Does not install or register login items.
+# Builds build.noindex/NEXUS.app (arm64, ad-hoc signed). Does not install or register login items.
 # Usage: Scripts/build_app.sh [release|debug]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
-APP="build/NEXUS.app"
-if [ "$CONFIG" = "debug" ]; then APP="build/Debug/NEXUS.app"; fi
+# Spotlight leaves out folders named *.noindex. Anywhere else, each build and each backup kept beside
+# it would be listed as one more NEXUS among the apps.
+OUT="build.noindex"
+APP="$OUT/NEXUS.app"
+if [ "$CONFIG" = "debug" ]; then APP="$OUT/Debug/NEXUS.app"; fi
 
 echo "▸ Building ($CONFIG, arm64)…"
 swift build -c "$CONFIG" --arch arm64 --product NEXUS

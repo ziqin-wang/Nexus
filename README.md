@@ -29,14 +29,14 @@ NEXUS 把本机硬件、远程 GPU 服务器、网络状态与质量、SSH 连�
 环境：macOS 14+，Swift 6（Command Line Tools 即可，无需 Xcode）。
 
 ```bash
-Scripts/build_app.sh            # 生成 build/NEXUS.app（release，arm64，ad-hoc 签名）
-open build/NEXUS.app
+Scripts/build_app.sh            # 生成 build.noindex/NEXUS.app（release，arm64，ad-hoc 签名）
+open build.noindex/NEXUS.app
 ```
 
 开发验收用隔离模式和独立临时目录：所有数据（包括本机指标）都是虚构的，不访问钥匙串、不发系统通知、不打开终端。
 
 ```bash
-open -n build/NEXUS.app --args --isolated --data-dir "$(mktemp -d)"
+open -n build.noindex/NEXUS.app --args --isolated --data-dir "$(mktemp -d)"
 ```
 
 运行测试（Command Line Tools 下 `swift test` 不会执行 Swift Testing，脚本自带一个小型运行器；装有 Xcode 时会直接调用 `swift test`）：
