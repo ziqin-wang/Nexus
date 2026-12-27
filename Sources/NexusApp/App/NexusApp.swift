@@ -97,8 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await services.container.start() }
     }
 
-    /// Sleep and wake reach the network module directly: the minutes asleep are recorded as sleep,
-    /// not as an outage, and its history is written before the Mac sleeps.
+    /// Sleep and wake reach two modules. Network records the minutes asleep as sleep, not as an outage,
+    /// and writes its history before the Mac sleeps. AI usage stops reading and catches up afterwards.
     private func observePower() {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in

@@ -138,17 +138,21 @@ struct SubscriptionInspector: View {
     /// For AI plans whose use is measured on this Mac: what the same use would cost through the API.
     @ViewBuilder private var value: some View {
         let name = s.name.lowercased()
-        let source: LocalSource? = name.contains("claude") ? .claude : ["chatgpt", "openai", "codex"].contains(where: name.contains) ? .codex : nil
-        if let source, container.settings.isEnabled(.aiUsage), container.usage.enabled {
-            let cost = UsageDashboard(container.usage.snapshot, range: .days30, source: source).totals.cost
+        let tools: Set<LocalSource> = name.contains("claude") ? [.claude, .cowork] : ["chatgpt", "openai", "codex"].contains(where: name.contains) ? [.codex]
+            : ["gemini", "google ai", "antigravity"].contains(where: name.contains) ? [.gemini, .antigravity] : []
+        if !tools.isEmpty, container.settings.isEnabled(.aiUsage), container.usage.hasStatistics {
+            let used = UsageDashboard(container.usage.snapshot, range: .days30, tools: tools, now: container.now)
+            let money = used.totals.cost > 0 ? UsageMoney(used, container.settings, in: s.currency) : nil
+            let notes = [NXFormat.estimate(used.totals).map { L("plus %@ estimated", $0) }, money.map(\.explanation)].compactMap { $0 }
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 Text(L("Used in 30 days, at API prices")).foregroundStyle(NX.textSecondary)
                 Spacer()
-                Text(NXFormat.usd(cost)).monospacedDigit()
+                if let money { Text(money.text).foregroundStyle(NX.textTertiary).monospacedDigit() }
+                Text(NXFormat.cost(used.totals)).monospacedDigit()
             }
             .font(NX.Font.callout)
-            .help(L("What the %@ use measured on this Mac would have cost through the API. An estimate, not a bill.", source.rawValue))
+            .help(([L("What the %@ use measured on this Mac would have cost through the API. An estimate, not a bill.", listed(used.sources.map(\.rawValue)))] + notes).joined(separator: "\n"))
         }
     }
 

@@ -6,6 +6,8 @@ enum UsageFailure: Error { case malformed, source, invalidPrices }
 func digest(_ value: Data) -> String {
   Data(SHA256.hash(data: value)).base64EncodedString()
 }
+/// A shorter digest for ids that only have to be compared: threads, responses, requests.
+func tag(_ id: String) -> String { String(digest(Data(id.utf8)).prefix(22)) }
 
 typealias Fields = [String: Any]
 func count(_ o: Fields, _ key: String) throws -> Int? {
@@ -43,20 +45,22 @@ struct Counts: Codable, Sendable, Equatable {
       "Counts(input: \(f(input)), output: \(f(output)), cached: \(f(cached)), write: \(f(write)), reasoning: \(f(reasoning)), total: \(f(total)))"
   }
 
-  /// Digest of one cumulative Codex state, used to recognize the same state in another file.
+  /// One running total of a Codex thread as text, used to recognize the same point in another file.
   var state: String {
-    digest(
-      Data(
-        [input, cached, write, output, reasoning, total].map { $0.map(String.init) ?? "-" }
-          .joined(separator: ",").utf8))
+    [input, cached, write, output, reasoning, total].map { $0.map(String.init) ?? "-" }.joined(separator: ",")
   }
+  init?(state: String) {
+    let parts = state.split(separator: ",", omittingEmptySubsequences: false)
+    guard parts.count == 6, parts.allSatisfy({ $0 == "-" || Int($0) != nil }) else { return nil }
+    let v = parts.map { Int($0) }
+    self.init(input: v[0], output: v[3], cached: v[1], write: v[2], reasoning: v[4], total: v[5])
+  }
+
+  private static let parts: [KeyPath<Counts, Int?> & Sendable] = [\.input, \.output, \.total, \.cached, \.write, \.reasoning]
 
   /// Missing optional breakdowns are not evidence of disagreement.
   func conflicts(with other: Counts) -> Bool {
-    let fields: [KeyPath<Counts, Int?>] = [
-      \.input, \.output, \.total, \.cached, \.write, \.reasoning,
-    ]
-    return fields.contains { key in
+    Self.parts.contains { key in
       guard let a = self[keyPath: key], let b = other[keyPath: key] else { return false }
       return a != b
     }
@@ -77,12 +81,33 @@ struct Counts: Codable, Sendable, Equatable {
     d.total = try diff(total, prior.total)
     return d
   }
+
+  /// Neither read nor written by a model: a request without input and output is none.
+  var isEmpty: Bool { input == 0 && output == 0 }
 }
 
+/// A tool whose local logs state token counts.
 public enum LocalSource: String, Codable, CaseIterable, Sendable {
   case claude = "Claude Code"
   case codex = "Codex"
-  public var folder: String { self == .claude ? ".claude/projects" : ".codex/sessions" }
+  case cowork = "Claude Desktop"
+  case gemini = "Gemini CLI"
+  case antigravity = "Antigravity"
+
+  /// Shown even before they have any data; the others appear once they do.
+  public static let standard: [LocalSource] = [.claude, .codex]
+
+  /// Codex and Gemini count cached input as part of the input; the others report it beside it.
+  var inputIncludesCache: Bool { self == .codex || self == .gemini }
+
+  /// Who sells the model when nothing in the log says otherwise.
+  func vendor(of model: String) -> Vendor {
+    switch self {
+    case .codex: .openai
+    case .gemini: .google
+    case .claude, .cowork, .antigravity: Vendor.maker(of: model) ?? .other
+    }
+  }
 }
 
 public enum UsageOrigin: String, Codable, Sendable, CaseIterable {
@@ -93,10 +118,27 @@ public enum UsageOrigin: String, Codable, Sendable, CaseIterable {
   case unknown = "?"
 }
 
-struct UsageEvent: Codable, Sendable {
+/// What made a request cost something other than the standard price.
+struct UsageModes: OptionSet, Hashable, Sendable {
+  let rawValue: Int
+  static let fast = UsageModes(rawValue: 1), batch = UsageModes(rawValue: 2)
+  /// Processed in the United States only, which some vendors charge extra for.
+  static let usOnly = UsageModes(rawValue: 4)
+  /// A service level this version does not know.
+  static let other = UsageModes(rawValue: 8)
+  /// Declined before any output, for a reason that is not billed.
+  static let free = UsageModes(rawValue: 16)
+  static let ultrafast = UsageModes(rawValue: 32)
+
+  /// The names price tables use for them.
+  static let priced: [(UsageModes, String)] = [(.fast, "fast"), (.ultrafast, "ultrafast"), (.batch, "batch"), (.usOnly, "us")]
+}
+
+struct UsageEvent: Sendable {
   var origin: UsageOrigin?
   var realtime: Bool?
   var source: LocalSource
+  /// The model as price lists call it (see `ModelRef.id`).
   var model: String
   var date: Date
   var counts: Counts
@@ -105,199 +147,90 @@ struct UsageEvent: Codable, Sendable {
   var uncertain = false
   /// Launch label as written by the tool, kept only when it maps to `.unknown` (sanitized, ≤ 40 chars).
   var rawOrigin: String?
+  /// The model as logged, when that is spelled differently.
+  var rawModel: String?
+  /// Set only when the log shows that someone other than the usual vendor served the request.
+  var seller: Vendor?
+  /// The longest single prompt, when the counts add up several calls of one response.
+  var context: Int?
+  /// Web searches run by the provider, charged per search.
+  var searches: Int?
+  var modes: UsageModes = []
+
+  var vendor: Vendor { seller ?? source.vendor(of: model) }
 
   var reliable: Bool {
     guard !uncertain, model != "unknown", let input = counts.input, let output = counts.output,
       let total = counts.total, (counts.reasoning ?? 0) <= output
     else { return false }
     let cache = (counts.cached ?? 0) + (counts.write ?? 0)
-    if source == .claude {
-      guard counts.cached != nil, counts.write != nil else { return false }
-      return total == input + output + cache
-    }
-    return cache <= input && total == input + output
+    if source.inputIncludesCache { return cache <= input && total == input + output }
+    guard counts.cached != nil, counts.write != nil else { return false }
+    return total == input + output + cache
   }
 
-  /// Input that is neither a cache read nor a cache write. Claude reports it directly; Codex input
-  /// includes both, so they are subtracted. Nil when the parts needed are missing or inconsistent.
+  /// Input that is neither a cache read nor a cache write. Some tools report it directly; where the
+  /// input includes both, they are subtracted. Nil when the parts needed are missing or inconsistent.
   var freshInput: Int? {
     guard let input = counts.input else { return nil }
-    if source == .claude { return input }
+    if !source.inputIncludesCache { return input }
     guard let cached = counts.cached, input >= cached + (counts.write ?? 0) else { return nil }
     return input - cached - (counts.write ?? 0)
   }
 }
 
-struct Cursor: Codable, Sendable {
-  var origin: UsageOrigin?
-  var rawOrigin: String?
-  var offset: UInt64 = 0
-  var signature = ""
-  var model = "unknown"
-  var previous: Counts?
-  var session = ""
-  var fork = false
-  var errors = 0
+/// What one log line adds: the usage, what identifies it, and for Codex how it relates to other threads.
+struct UsageReading: Sendable {
+  /// Identity of the request, stored only as a digest.
+  var key: String
+  /// The provider's own request or response id (a tag). Two different ones are never the same request.
+  var step: String?
+  /// The key may also belong to another request; only the step tells them apart.
+  var isWeak = false
+  var event: UsageEvent
+  var lineage: CodexLineage?
 }
 
-private func modelID(_ raw: Any?) -> String {
-  guard let id = raw as? String, id.count <= 100,
-    id.range(of: "^[A-Za-z0-9._:-]+$", options: .regularExpression) != nil
-  else { return "unknown" }
-  return id
+/// Where reading of one log stopped, and what has to be remembered for the next line.
+struct Cursor: Codable, Sendable {
+  var offset: UInt64 = 0
+  var signature = ""
+  var errors = 0
+  var origin: UsageOrigin?
+  var rawOrigin: String?
+  // Codex and Gemini name the model on a line of its own.
+  var model = "unknown"
+  var rawModel: String?
+  var seller: Vendor?
+  var modes = 0
+  // Codex running totals and threads.
+  var previous: Counts?
+  var thread: CodexThread?
+  /// Relations read from history copied into this file.
+  var ancestors: [CodexThread] = []
+  /// Response records whose usage event has not come yet, newest last.
+  var open: [CodexRecord] = []
+  /// Usage events that no record has matched, newest last.
+  var loose: [CodexRecord] = []
+
+  mutating func use(_ value: Any?) {
+    let ref = ModelRef.parse(value)
+    model = ref?.id ?? "unknown"
+    rawModel = ref.flatMap { $0.raw == $0.id ? nil : $0.raw }
+  }
 }
+
 /// A tool-written label such as an entrypoint, safe to keep: short identifier characters only.
-private func launchLabel(_ raw: Any?) -> String? {
+func launchLabel(_ raw: Any?) -> String? {
   guard let label = raw as? String else { return nil }
   return label.count <= 40 && label.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
     ? label : "other"
 }
-private func timestamp(_ root: Fields) throws -> Date {
-  guard let s = root["timestamp"] as? String,
+
+func timestamp(_ root: Fields, _ key: String = "timestamp") throws -> Date {
+  guard let s = root[key] as? String,
     let date = (try? Date(s, strategy: .iso8601.time(includingFractionalSeconds: true)))
       ?? (try? Date(s, strategy: .iso8601))
   else { throw UsageFailure.malformed }
   return date
-}
-
-enum ClaudeCodeUsageProvider {
-  static func parse(_ root: Fields) throws -> (String, UsageEvent)? {
-    guard root["type"] as? String == "assistant", let message = root["message"] as? Fields,
-      let u = message["usage"] as? Fields
-    else { return nil }
-    guard let id = (message["id"] ?? root["requestId"]) as? String, !id.isEmpty else {
-      throw UsageFailure.malformed
-    }
-    if message["model"] as? String == "<synthetic>" { return nil }
-    let cache = u["cache_creation"] as? Fields ?? [:]
-    let entry = root["entrypoint"] as? String
-    let origin = Self.origin(entry, sidechain: root["isSidechain"] as? Bool == true)
-    let event = try UsageEvent(
-      origin: origin,
-      source: .claude, model: modelID(message["model"]), date: timestamp(root),
-      counts: Counts(u, claude: true), shortWrite: count(cache, "ephemeral_5m_input_tokens"),
-      longWrite: count(cache, "ephemeral_1h_input_tokens"),
-      rawOrigin: origin == .unknown ? launchLabel(entry) : nil)
-    return ("anthropic:" + id, event)
-  }
-
-  /// `claude-*` entrypoints are desktop apps and editor extensions, `sdk-*` are programmatic hosts.
-  static func origin(_ entry: String?, sidechain: Bool) -> UsageOrigin {
-    if sidechain { return .agent }
-    guard let entry else { return .unknown }
-    switch entry {
-    case "cli": return .cli
-    case "claude-desktop": return .desktop
-    case "sdk-cli", "sdk", "cli-non-interactive": return .automation
-    default:
-      if entry.hasPrefix("sdk-") { return .automation }
-      if entry.hasPrefix("claude-") { return .desktop }
-      return .unknown
-    }
-  }
-}
-
-/// How a Codex event relates to cumulative states seen elsewhere. `inherited` marks the first usage of a
-/// file whose totals start above this request (a fork, a resume or a replay of another file's state).
-struct CodexLineage: Sendable {
-  var state: String
-  var base: String?
-  var inherited: Bool
-}
-
-enum CodexUsageProvider {
-  /// The launching client. Codex CLI 0.179 records terminal sessions as source "vscode" with
-  /// originator "codex-tui", so a known originator decides; a subagent (source object) wins over both,
-  /// and without an originator the source decides. An unknown originator stays unknown.
-  static func origin(source: Any?, originator: Any?) -> UsageOrigin {
-    if source is Fields { return .agent }
-    if let originator = originator as? String {
-      let lower = originator.lowercased()
-      if originator == "codex-tui" || originator == "codex_cli_rs" { return .cli }
-      if originator == "Codex Desktop" || lower.contains("vscode") { return .desktop }
-      if lower.contains("exec") { return .automation }
-      return .unknown
-    }
-    switch source as? String {
-    case "cli": return .cli
-    case "vscode", "desktop": return .desktop
-    case "exec", "mcp": return .automation
-    default: return .unknown
-    }
-  }
-
-  static func parse(_ root: Fields, cursor: inout Cursor) throws -> (String, UsageEvent, CodexLineage?)? {
-    guard let p = root["payload"] as? Fields else { return nil }
-    switch root["type"] as? String {
-    case "session_meta":
-      cursor.origin = origin(source: p["source"], originator: p["originator"])
-      cursor.rawOrigin =
-        cursor.origin == .unknown ? launchLabel(p["originator"] ?? p["source"]) : nil
-      if let id = p["id"] as? String {
-        let newID = digest(Data(id.utf8))
-        if !cursor.session.isEmpty && cursor.session != newID {
-          cursor.previous = nil
-          cursor.model = "unknown"
-        }
-        cursor.session = newID
-      }
-      cursor.fork = p["forked_from_id"] is String || p["forked_from"] is String
-      return nil
-    case "turn_context":
-      cursor.model = modelID(p["model"])
-      return nil
-    case "event_msg": break
-    default: return nil
-    }
-    guard p["type"] as? String == "token_count", let info = p["info"] as? Fields else { return nil }
-    let date = try timestamp(root)
-    let last = try (info["last_token_usage"] as? Fields).map { try Counts($0) }
-    let total = try (info["total_token_usage"] as? Fields).map { try Counts($0) }
-    var uncertain = false
-    var lineage: CodexLineage?
-    let delta: Counts
-    if let total {
-      let prior = cursor.previous
-      cursor.previous = total
-      lineage = CodexLineage(state: total.state, base: nil, inherited: false)
-      if let prior {
-        if prior == total || (total.total != nil && prior.total == total.total) { return nil }
-        if let difference = try? total.delta(prior) {
-          delta = difference
-          uncertain = last?.conflicts(with: delta) == true
-        } else if let last {
-          delta = last
-          uncertain = true
-        } else {
-          throw UsageFailure.malformed
-        }
-      } else if let last {
-        delta = last
-        uncertain = last.conflicts(with: total) || last.total == nil
-        // Totals above this request: resolved against other files by UsageIndex.
-        lineage?.inherited = uncertain
-        lineage?.base = uncertain ? (try? total.delta(last))?.state : nil
-      } else {
-        guard !cursor.fork else { throw UsageFailure.malformed }
-        delta = total
-        uncertain = true
-        lineage?.inherited = true
-      }
-    } else if let last {
-      delta = last
-    } else {
-      throw UsageFailure.malformed
-    }
-    if delta.total == 0 { return nil }
-    let model = p["model"] != nil ? modelID(p["model"]) : cursor.model
-    // Replayed parent events keep the same timestamp and cumulative counts. Spelling frozen in 1.2.0.
-    let key = "openai|" + date.timeIntervalSince1970.description + "|" + (total ?? delta).legacyKey
-    return (
-      key,
-      UsageEvent(
-        origin: cursor.origin, source: .codex, model: model, date: date, counts: delta,
-        uncertain: uncertain, rawOrigin: cursor.rawOrigin),
-      lineage
-    )
-  }
 }

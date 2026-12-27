@@ -104,16 +104,20 @@ import Testing
     #expect(new.origin == .online && new.input == 3 && new.longWrite == 6)
   }
 
-  @Test func updatesAreRareButPromptForNewModels() {
+  /// Until 1.5 a new model caused a download at once, which told the outside when one was first used.
+  @Test func updatesKeepTheirRhythmWhateverIsUsed() {
     var s = PriceSchedule()
-    #expect(s.isDue(missing: [], updated: nil, now: day))
-    s.attempted(for: ["a"], at: day)
-    func due(_ missing: [String], after hours: Double, updated: Double? = nil) -> Bool {
-      s.isDue(missing: missing, updated: updated.map { day.addingTimeInterval($0 * 3_600) }, now: day.addingTimeInterval(hours * 3_600))
+    #expect(!s.isDue(day))  // only once the user has allowed it
+    s.automatic = true
+    #expect(s.isDue(day))
+    s.attempt = day
+    func due(after hours: Double) -> Bool { s.isDue(day.addingTimeInterval(hours * 3_600)) }
+    #expect(!due(after: 23.9) && due(after: 24.1))
+    // After failures sooner, but less and less often.
+    for (failures, hours) in [(1, 1.0), (2, 2), (4, 8), (9, 24)] {
+      s.failures = failures
+      #expect(!due(after: hours - 0.1) && due(after: hours + 0.1), "\(failures)")
     }
-    #expect(!due(["a"], after: 1) && due(["a"], after: 6.1))
-    #expect(due(["a", "b"], after: 0.2) && !due(["b"], after: 0.1))
-    #expect(!due([], after: 23, updated: 0) && due([], after: 24.1, updated: 0))
   }
 
   /// A damaged file must not stop the statistics.

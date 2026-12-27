@@ -524,7 +524,7 @@ struct AIUsageCard: View {
 
     var body: some View {
         let usage = container.usage
-        if usage.enabled || !usage.snapshot.buckets.isEmpty {
+        if usage.hasStatistics {
             automatic(usage)
         } else {
             manual
@@ -542,7 +542,7 @@ struct AIUsageCard: View {
             VStack(alignment: .leading, spacing: NX.Space.m) {
                 DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(NXFormat.usd(today.totals.cost)).font(NX.Font.metricL)
+                    Text(NXFormat.cost(today.totals)).font(NX.Font.metricL)
                     Text(L("API-equivalent cost today")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                     Spacer(minLength: 4)
                     if usage.watching, let latest {
@@ -559,10 +559,10 @@ struct AIUsageCard: View {
                 Chart(points) { p in
                     BarMark(x: .value("Day", p.start, unit: .day), y: .value("Cost", p.value), width: .ratio(0.55))
                         .foregroundStyle(by: .value("Tool", p.source.rawValue))
-                        .opacity(pointed == nil || pointed == p.start ? 1 : 0.4)
+                        .opacity((pointed == nil || pointed == p.start ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
                         .cornerRadius(3)
                 }
-                .chartForegroundStyleScale(domain: LocalSource.allCases.map(\.rawValue), range: LocalSource.allCases.map(\.color))
+                .chartForegroundStyleScale(domain: month.sources.map(\.rawValue), range: month.sources.map(\.color))
                 .chartXAxis {
                     AxisMarks(values: [12, 8, 4, 0].compactMap { Calendar.current.date(byAdding: .hour, value: 12 - $0 * 24, to: Calendar.current.startOfDay(for: .now)) }) { v in
                         AxisValueLabel(anchor: .top) {
@@ -584,13 +584,14 @@ struct AIUsageCard: View {
                 }
                 .frame(height: 84)
                 .accessibilityLabel(L("Cost per day, last 14 days"))
-                HStack(spacing: 12) {
-                    ForEach(LocalSource.allCases, id: \.self) { s in
+                FlowLayout(spacing: 12) {
+                    ForEach(month.sources, id: \.self) { s in
                         HStack(spacing: 5) {
                             SourceSwatch(source: s)
                             Text(s.rawValue)
-                            Text(NXFormat.usd(today.bySource[s]?.cost ?? 0)).fontWeight(.semibold)
+                            Text(NXFormat.cost(today.bySource[s] ?? UsageTotals())).fontWeight(.semibold)
                         }
+                        .fixedSize()
                     }
                 }
                 .font(NX.Font.caption).monospacedDigit()
@@ -602,11 +603,14 @@ struct AIUsageCard: View {
     /// Today in one line, or the day under the pointer.
     private func caption(_ today: UsageDashboard, month: UsageDashboard) -> String {
         if let pointed {
-            let parts = LocalSource.allCases.map { ($0, month.totals(at: pointed, $0).cost) }.filter { $0.1 > 0 }
-            return ([NXFormat.longDay(pointed), NXFormat.usd(parts.map(\.1).reduce(0, +))] + (parts.count > 1 ? parts.map { "\($0.0.rawValue) \(NXFormat.usd($0.1))" } : [])).joined(separator: " · ")
+            let parts = month.sources.map { ($0, month.totals(at: pointed, $0)) }.filter { $0.1.spent > 0 }
+            let estimate = parts.map(\.1.estimatedCost).reduce(0, +)
+            return ([NXFormat.longDay(pointed), NXFormat.usd(parts.map(\.1.cost).reduce(0, +))] + (estimate > 0 ? [L("plus %@ estimated", "≈ " + NXFormat.usd(estimate))] : [])
+                    + (parts.count > 1 ? parts.map { "\($0.0.rawValue) \(NXFormat.cost($0.1))" } : [])).joined(separator: " · ")
         }
-        return L("New tokens %@ · %@ requests", today.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "—", NXFormat.integer(today.totals.requests))
-            + (NXFormat.change(today.costChange).map { " · " + L("vs yesterday %@", $0) } ?? "")
+        return L("New tokens %@ · %@ requests", NXFormat.tokens(today.totals.newTokens, atLeast: today.totals.atLeast.new), NXFormat.integer(today.totals.requests))
+            + (NXFormat.estimate(today.totals).map { " · " + L("plus %@ estimated", $0) } ?? "")
+            + (today.costChangeText.map { " · " + L("vs yesterday %@", $0) } ?? "")
     }
 
     /// Without local collection: manually entered records, as before.

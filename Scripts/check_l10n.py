@@ -6,9 +6,9 @@ import re, sys, pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TABLE = ROOT / "Sources/NexusCore/Foundation/Strings+zhHans.swift"
 LIT = r'"((?:[^"\\\n]|\\.)*)"'
-USE = [re.compile(r'\bL\(' + LIT), re.compile(r'LocalizedText\(' + LIT), re.compile(r'\.key\(' + LIT + r'\)'),
+USE = [re.compile(r'\bL\(\s*' + LIT), re.compile(r'LocalizedText\(\s*' + LIT), re.compile(r'\.key\(\s*' + LIT + r'\s*\)'),
        re.compile(r'LocalizedText\([^,\n]*\? ' + LIT + r' : ' + LIT)]
-LP = re.compile(r'\bLP\(' + LIT + r',\s*' + LIT)
+LP = re.compile(r'\bLP\(\s*' + LIT + r',\s*' + LIT)
 PAIR = re.compile(r'^\s*' + LIT + r':\s*' + LIT + r',\s*$', re.M)
 # Keys that are legitimately identical in both languages.
 IDENTITY = {"%@", "%@ / %@ W", "%@ = %@", "%@ · %@%@", "%@/%@ GB", "CPU", "GPU", "GPU %@", "SSH", "NEXUS", "PID", "URL", "IPv4", "IPv6",

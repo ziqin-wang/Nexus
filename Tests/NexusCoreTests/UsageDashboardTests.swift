@@ -90,6 +90,45 @@ import Testing
     #expect(UsageDashboard(m, range: .month, now: calendar.date(from: DateComponents(year: 2027, month: 3, day: 1, hour: 9))!, calendar: calendar).costChange == nil)
   }
 
+  /// Known and estimated costs are two figures everywhere; only shares and comparisons look at both.
+  @Test func estimatesStandBesideTheCost() throws {
+    func guess(_ start: Date, _ amount: Decimal) -> UsageBucket {
+      var b = bucket(start, .claude, cost: 0, model: "new")
+      (b.estimated, b.estimatedCost) = (1, amount)
+      return b
+    }
+    var s = UsageSnapshot()
+    s.buckets = [bucket(day(-8), .claude, cost: 4), bucket(day(-1), .claude, cost: 2), guess(day(-1), 4), guess(day(0), 4), bucket(day(0), .codex, cost: 1)]
+    let d = UsageDashboard(s, range: .week, now: now, calendar: calendar)
+    #expect(d.totals.cost == 3 && d.totals.estimatedCost == 8 && d.totals.spent == 11)
+    #expect(!d.totals.fullyPriced && d.totals.unpriced == 0 && d.totals.isPartial && !d.totals.onlyEstimated)
+    #expect(NXFormat.cost(d.totals) == "$3.00" && NXFormat.estimate(d.totals) == "≈ $8.00")
+    // The new model leads the list although nobody has published its price yet.
+    let row = try #require(d.models.first)
+    #expect(row.model == "new" && row.totals.onlyEstimated && !row.totals.isPartial)
+    #expect(NXFormat.cost(row.totals) == "≈ $8.00" && NXFormat.estimate(row.totals) == nil)
+    let today = d.points(.cost).filter { $0.start == day(0) }
+    #expect(today.map(\.value) == [0, 4, 1] && today.map(\.estimated) == [false, true, false] && Set(today.map(\.id)).count == 3)
+    #expect(d.points(.newTokens).allSatisfy { !$0.estimated })
+    // 2 + 4 against 4: without the estimate it would look like half as much instead of half more.
+    #expect(d.costChange == 0.5 && d.costChangeText?.hasPrefix("↑ ≈") == true)
+    // All tools of one provider, as the subscription shows them.
+    func only(_ tools: Set<LocalSource>) -> UsageDashboard { UsageDashboard(s, range: .week, tools: tools, now: now, calendar: calendar) }
+    #expect(only([.claude, .cowork]).totals.spent == 10 && only([.claude, .codex]).totals == d.totals && only([.gemini]).totals.requests == 0)
+    // The same model in two tools is one slice of the whole.
+    s.buckets.append(bucket(day(0), .cowork, cost: 3))
+    let both = UsageDashboard(s, range: .week, now: now, calendar: calendar)
+    #expect(both.models.filter { $0.model == "m" }.count == 3 && both.byModel.map(\.model) == ["new", "m"])
+    #expect(both.byModel.last?.totals.cost == 6 && both.byModel.map(\.totals.spent).reduce(0, +) == both.totals.spent && both.byModel.last?.totals.newTokens == 180)
+    s.buckets.removeLast()
+    // A further tool takes a line in the periods it was used in, not for ever after.
+    s.buckets.append(bucket(day(-3), .gemini, cost: 3))
+    #expect(UsageDashboard(s, range: .week, now: now, calendar: calendar).sources == [.claude, .codex, .gemini] && s.sources == [.claude, .codex, .gemini])
+    #expect(UsageDashboard(s, range: .today, now: now, calendar: calendar).sources == [.claude, .codex])
+    s.buckets.removeLast()
+    #expect(only([.cowork, .claude]).sources == [.claude, .cowork] && only([.claude]).totals == UsageDashboard(s, range: .week, source: .claude, now: now, calendar: calendar).totals)
+  }
+
   @Test func newTokensLeaveOutCacheReads() {
     var t = UsageTotals()
     t.add(bucket(day(0), .claude, cost: 1))
@@ -98,6 +137,23 @@ import Testing
     #expect(t.value(.cost) == 1 && t.value(.newTokens) == 60 && t.value(.allTokens) == 460)
     t.add(bucket(day(0), .claude, cost: 1, fresh: nil))
     #expect(t.newTokens == nil && t.allTokens == nil && t.value(.newTokens) == 0)
+  }
+
+  /// A record that was never finished must not blank out the sums of everything around it.
+  @Test func anIncompleteRecordHidesNothing() throws {
+    let prices = try PriceBook.bundled()
+    var sum = UsageBucket(day: day(0), source: .claude, model: "m")
+    for output in [20, nil] as [Int?] {
+      let counts = Counts(input: 10, output: output, cached: 5, write: 0, reasoning: nil, total: output.map { 15 + $0 })
+      sum.add(UsageEvent(source: .claude, model: "m", date: now, counts: counts), prices: prices)
+    }
+    var s = UsageSnapshot()
+    s.buckets = [sum, bucket(day(-1), .codex, cost: 1)]
+    s.hourly = []
+    let t = UsageDashboard(s, range: .week, source: .claude, now: now, calendar: calendar).totals
+    #expect(t.newTokens == nil && t.atLeast == TokenSum(fresh: 20, writes: 0, output: 20, cached: 10) && t.uncounted == 1)
+    #expect(NXFormat.tokens(t.newTokens, atLeast: t.atLeast.new) == "≥ 40" && t.value(.newTokens) == 40 && t.cacheShare == 0.2)
+    #expect(NXFormat.tokens(40, atLeast: 40) == "40" && NXFormat.tokens(nil, atLeast: 0) == "—")
   }
 
   @Test func freshInputPerTool() throws {
@@ -173,5 +229,7 @@ import Testing
     #expect(NXFormat.usdShort(20) == "$20" && NXFormat.usdShort(2.5) == "$2.5")
     #expect(NXFormat.change(nil) == nil && NXFormat.change(0.124)?.hasPrefix("↑") == true)
     #expect(NXFormat.change(-0.08)?.hasPrefix("↓") == true)
+    // One record in ten thousand is still missing: that is not 100%.
+    #expect(NXFormat.share(9_999, of: 10_000).contains("99.9") && NXFormat.share(3, of: 3).contains("100") && NXFormat.share(0, of: 3).hasPrefix("0") && NXFormat.share(0, of: 0) == "—")
   }
 }

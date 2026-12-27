@@ -33,27 +33,27 @@ struct AIUsageView: View {
     @State private var showHelp = false
 
     private var usage: LocalUsageStore { container.usage }
-    private var hasStatistics: Bool { usage.enabled || !usage.snapshot.buckets.isEmpty }
 
     var body: some View {
         Page {
-            if hasStatistics || usage.snapshot.scanned != nil {
-                UsageStatusBar(store: usage, openPrices: { tab = .prices }, openQuality: { tab = .quality })
+            if usage.hasStatistics || usage.scanned != nil {
+                UsageStatusBar(store: usage, prices: container.prices, openPrices: { tab = .prices }, openQuality: { tab = .quality })
                     .frame(maxWidth: tab == .prices || tab == .quality ? 860 : .infinity).frame(maxWidth: .infinity)
                     .padding(.bottom, tab == .prices || tab == .quality ? NX.Space.s : 0)
             }
             switch tab {
             case .overview:
-                if hasStatistics {
-                    MissingPriceNotice(store: usage) { tab = .prices }
+                if usage.hasStatistics {
+                    MissingPriceNotice(store: usage, prices: container.prices) { tab = .prices }
+                    FurtherToolsOffer(store: usage)
                     UsageOverview(store: usage, range: $range, source: $source) { tab = .calls }
                 } else {
                     UsageAuthorizationCard(store: usage)
                 }
             case .calls:
-                if hasStatistics { UsageCalls(store: usage) } else { UsageAuthorizationCard(store: usage) }
+                if usage.hasStatistics { UsageCalls(store: usage) } else { UsageAuthorizationCard(store: usage) }
             case .prices:
-                if hasStatistics { UsagePrices(store: usage) } else { UsageAuthorizationCard(store: usage) }
+                if usage.hasStatistics { UsagePrices(store: usage, prices: container.prices) } else { UsageAuthorizationCard(store: usage) }
             case .quality:
                 UsageQuality(store: usage)
             case .manual:

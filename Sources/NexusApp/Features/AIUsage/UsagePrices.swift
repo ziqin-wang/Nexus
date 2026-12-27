@@ -4,6 +4,8 @@ import SwiftUI
 /// Prices tab: what each model costs, where that figure comes from, and how it stays current.
 struct UsagePrices: View {
   let store: LocalUsageStore
+  let prices: PriceUpdater
+  @Environment(AppContainer.self) private var container
   @State private var editing: String?
 
   var body: some View {
@@ -11,15 +13,30 @@ struct UsagePrices: View {
     VStack(alignment: .leading, spacing: 28) {
       updates(data)
       VStack(alignment: .leading, spacing: 0) {
-        SectionTitle(title: L("Models You Use"), detail: L("USD per million tokens"))
-        if data.prices.isEmpty {
+        SectionTitle(title: L("Models You Use"), detail: L("USD per million tokens")) {
+          HStack(spacing: 8) {
+            Text(L("Past usage")).fixedSize()
+            Picker(L("Past usage"), selection: Binding(get: { data.valuation }, set: { store.setValuation($0) })) {
+              Text(L("Price at the time")).tag(PriceValuation.atUse)
+              Text(L("Price today")).tag(PriceValuation.current)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+          }
+          .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
+          .help(L("Whether usage from before a price change keeps the price that applied then."))
+        }
+        let lines = data.priceLines
+        if lines.isEmpty {
           Text(L("Models appear here once usage has been recorded.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary).padding(.top, 6)
         } else {
           header
-          ForEach(data.prices) { row in
-            PriceRow(row: row, editing: $editing) { store.setPrice($0, source: row.source, model: row.model) }
+          ForEach(lines, id: \.[0].id) { line in
+            PriceRow(row: line[0], sources: line.map(\.source), marks: lines.map(\.count).max() ?? 1, editing: $editing) {
+              store.setPrice($0, sources: line.map(\.source), model: line[0].model)
+            }
           }
         }
+        if let error = store.error { Text(error).font(NX.Font.callout).foregroundStyle(NX.critical).padding(.top, 6) }
       }
       footer(data)
     }
@@ -32,13 +49,13 @@ struct UsagePrices: View {
       HStack(alignment: .center, spacing: NX.Space.l) {
         VStack(alignment: .leading, spacing: 4) {
           Text(L("Keep prices up to date")).font(NX.Font.sectionTitle)
-          Text(L("Downloads a public price list once a day, and right away when a new model appears. Nothing about you or your usage is sent."))
+          Text(L("Downloads the public price lists once a day, always whole. Nothing about you or your usage is sent, and the time does not depend on it either."))
             .font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 6) {
-            if store.updatingPrices {
+            if prices.updating {
               ProgressView().controlSize(.mini)
               Text(L("Updating prices…"))
-            } else if let error = store.priceError {
+            } else if let error = prices.error {
               Image(systemName: Tone.warning.symbol).foregroundStyle(NX.warning)
               Text(error)
             } else if let date = data.pricesUpdated {
@@ -51,10 +68,10 @@ struct UsagePrices: View {
           .font(NX.Font.caption).foregroundStyle(NX.textSecondary).padding(.top, 2)
         }
         Spacer(minLength: 0)
-        if store.updatesPrices {
-          Button(L("Update Now")) { store.updatePrices() }.disabled(store.updatingPrices)
+        if prices.automatic {
+          Button(L("Update Now")) { prices.update() }.disabled(prices.updating)
         }
-        Toggle(L("Keep prices up to date"), isOn: Binding(get: { store.updatesPrices }, set: { store.setUpdatesPrices($0) }))
+        Toggle(L("Keep prices up to date"), isOn: Binding(get: { prices.automatic }, set: { prices.setAutomatic($0) }))
           .toggleStyle(.switch).labelsHidden()
       }
       .padding(4)
@@ -74,23 +91,34 @@ struct UsagePrices: View {
   }
 
   private func footer(_ data: UsageSnapshot) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: NX.Space.m) {
-      Text(L("A model without a price of its own is estimated from the closest version of the same line. Price changes apply to past usage as well."))
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-      if data.hasImportedPrices { Button(L("Remove Imported Prices")) { store.removeImportedPrices() }.buttonStyle(.quiet) }
-      Button(L("Import prices…")) {
-        if let url = FilePanels.chooseFile(title: L("Choose local pricing file"), allowedExtensions: ["json"]) { store.refresh(priceFile: url) }
+    VStack(alignment: .leading, spacing: 6) {
+      if !data.withheldPrices.isEmpty {
+        Label(L("The public lists state another price for %@. It is used once it is confirmed.", listed(Array(data.withheldPrices.prefix(4))) + (data.withheldPrices.count > 4 ? " …" : "")), systemImage: "hourglass")
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .buttonStyle(.quiet).disabled(!store.enabled || store.busy)
+      if let money = UsageMoney(UsageDashboard(data, range: .days30, now: container.now), container.settings) {
+        Text(money.explanation).fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(alignment: .firstTextBaseline, spacing: NX.Space.m) {
+        Text(L("A model without a price of its own is estimated from the closest version of the same line and shown apart from the cost. When its price arrives, usage already recorded is priced without reading any log again."))
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        if data.hasImportedPrices { Button(L("Remove Imported Prices")) { store.removeImportedPrices() }.buttonStyle(.quiet) }
+        Button(L("Import prices…")) {
+          if let url = FilePanels.chooseFile(title: L("Choose local pricing file"), allowedExtensions: ["json"]) { store.importPrices(url) }
+        }
+        .buttonStyle(.quiet)
+      }
     }
     .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
   }
 }
 
 private struct PriceRow: View {
-  static let column: CGFloat = 76, origin: CGFloat = 176
+  static let column: CGFloat = 70, origin: CGFloat = 184
   let row: UsageModelPrice
+  /// The tools that use the model at this price, and the most any line has, so that the names stay in line.
+  let sources: [LocalSource], marks: Int
   @Binding var editing: String?
   var save: (CustomPrice?) -> Void
 
@@ -99,8 +127,9 @@ private struct PriceRow: View {
     Button { editing = row.id } label: {
       HStack(spacing: NX.Space.m) {
         HStack(spacing: NX.Space.s) {
-          SourceSwatch(source: row.source)
+          HStack(spacing: 3) { ForEach(sources, id: \.self) { SourceSwatch(source: $0) } }.frame(width: CGFloat(marks) * 11 - 3, alignment: .leading)
           Text(row.model).font(NX.Font.mono).lineLimit(1).truncationMode(.middle)
+          if let seller = row.seller { Text(seller.rawValue).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         price(row.price?.input)
@@ -118,7 +147,7 @@ private struct PriceRow: View {
     .buttonStyle(.plain)
     .hoverHighlight(radius: NX.Radius.small, selected: editing == row.id)
     .padding(.horizontal, -8)
-    .help(L("Click to set your own price"))
+    .help(listed(sources.map(\.rawValue)) + "\n" + L("Click for its history, or to set your own price"))
   }
 
   private func price(_ value: Decimal?) -> some View {
@@ -132,11 +161,13 @@ private struct PriceRow: View {
   @ViewBuilder private var origin: some View {
     if let p = row.price {
       switch p.origin {
-      case .official: Text(L("Official page")).foregroundStyle(NX.textSecondary).help(L("Checked %@", p.checked))
+      case .official:
+        Text(p.next.map { L("New price on %@", NXFormat.statedDay($0.day)) } ?? L("Official page"))
+          .foregroundStyle(NX.textSecondary).help(L("Checked %@", p.checked))
       case .online: Text(L("Public price list")).foregroundStyle(NX.textSecondary).help(L("Checked %@", p.checked))
       case .imported: Text(L("Imported")).foregroundStyle(NX.textSecondary)
       case .custom: Label(L("Set by you"), systemImage: "pencil").foregroundStyle(NX.textSecondary)
-      case .estimated: Text(L("Estimated from %@", p.basis ?? "")).foregroundStyle(NX.warning).lineLimit(1).truncationMode(.middle)
+      case .estimated: Text(L("Estimated from %@", p.basis ?? "")).foregroundStyle(NX.warning).lineLimit(1).truncationMode(.middle).help(p.basis ?? "")
       }
     } else {
       Text(L("No price yet")).foregroundStyle(NX.warning)
@@ -144,7 +175,8 @@ private struct PriceRow: View {
   }
 }
 
-/// Three figures are enough; cache writes follow from the input price.
+/// What is known about a price, and the user's own. Three figures are enough for that: cache writes
+/// follow from the input price.
 private struct PriceEditor: View {
   let row: UsageModelPrice
   var done: (CustomPrice?) -> Void
@@ -177,6 +209,10 @@ private struct PriceEditor: View {
         Text(row.model).font(NX.Font.cardTitle).lineLimit(1)
         Text(L("USD per million tokens")).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
       }
+      if let facts, !facts.isEmpty {
+        VStack(alignment: .leading, spacing: 3) { ForEach(facts, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) } }
+          .font(NX.Font.caption).foregroundStyle(NX.textSecondary).monospacedDigit()
+      }
       Grid(alignment: .leading, horizontalSpacing: NX.Space.m, verticalSpacing: NX.Space.s) {
         field(L("Input"), $input)
         field(L("Cache read"), $cached)
@@ -189,7 +225,20 @@ private struct PriceEditor: View {
       }
     }
     .padding(NX.Space.l)
-    .frame(width: 260)
+    .frame(width: 290)
+  }
+
+  /// Where the price comes from, what it was and what it will be.
+  private var facts: [String]? {
+    guard let p = row.price, p.origin != .custom else { return nil }
+    func rates(_ c: ModelPrice.Change) -> String { L("%@ in, %@ out", PriceRow.format(c.input), PriceRow.format(c.output)) }
+    var lines = [String]()
+    if p.origin == .official || p.origin == .online { lines.append(L("Checked %@", NXFormat.statedDay(p.checked))) }
+    if let day = p.effective { lines.append(L("Applies since %@", NXFormat.statedDay(day))) }
+    lines += p.changes.suffix(3).reversed().map { L("Until %@: %@", NXFormat.statedDay($0.day), rates($0)) }
+    if let next = p.next { lines.append(L("From %@: %@", NXFormat.statedDay(next.day), rates(next))) }
+    if let n = p.threshold { lines.append(L("Requests with more than %@ input tokens cost more.", NXFormat.integer(n))) }
+    return lines
   }
 
   private func field(_ title: String, _ text: Binding<String>) -> some View {
@@ -203,28 +252,25 @@ private struct PriceEditor: View {
 /// Shown on the overview while some model has no price of its own and nobody is looking one up.
 struct MissingPriceNotice: View {
   let store: LocalUsageStore
+  let prices: PriceUpdater
   var openPrices: () -> Void
 
   var body: some View {
     let missing = store.snapshot.modelsWithoutPrice
-    if let first = missing.first, !store.updatesPrices {
-      let name = missing.count > 1 ? LP("%@ model", "%@ models", missing.count) : first.model
-      let unpriced = missing.contains { $0.price == nil }
-      HStack(alignment: .center, spacing: NX.Space.m) {
-        Image(systemName: "tag").font(.system(size: 13)).foregroundStyle(NX.accent)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(unpriced ? L("No price known for %@", name) : L("%@ is priced by estimate", name)).font(NX.Font.bodyMedium)
-          Text(L("Turn on price updates once, and new models are priced without updating the app.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-        }
-        Spacer(minLength: 0)
+    if let first = missing.first, !prices.automatic {
+      let title = missing.count > 1
+        ? L("%@ models have no published price yet", missing.count)
+        : first.price == nil ? L("No price known for %@", first.model) : L("%@ is priced by estimate", first.model)
+      UsageOffer(
+        symbol: "tag", title: title,
+        message: L("Turn on price updates once, and new models are priced without updating the app."),
+        accept: L("Update Prices Automatically"), action: { prices.setAutomatic(true) }
+      ) {
         Button(L("Details"), action: openPrices).buttonStyle(.quiet)
-        Button(L("Update Prices Automatically")) { store.setUpdatesPrices(true) }.buttonStyle(.borderedProminent)
       }
-      .padding(.horizontal, NX.Space.l).padding(.vertical, NX.Space.m)
-      .background(NX.selection, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
     }
   }
 }
 
-/// A cost with "≈" in front when part of it is estimated.
+/// The cost of one call, with "≈" in front when it is an estimate.
 func costText(_ value: String, estimated: Bool) -> String { estimated ? "≈ " + value : value }

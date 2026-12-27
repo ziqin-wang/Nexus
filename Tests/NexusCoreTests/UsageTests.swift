@@ -67,7 +67,7 @@ private final class OfflineTrap: URLProtocol, @unchecked Sendable {
       row.requests == 2 && row.input == 20 && row.output == 10 && row.reasoning == 4
         && row.cached == 12 && row.tokens == 30)
     #expect(row.cost == (Decimal(8) * 2 + Decimal(12) / 10 + Decimal(10) * 10) / 1_000_000)
-    #expect(scan.version == "2026.12.22-standard")
+    #expect(scan.version == "2026.12.27-standard")
   }
   @Test func unknownAndTiers() throws {
     let prices = try PriceBook.bundled()
@@ -354,7 +354,7 @@ extension UsageTests {
   }
 
   /// An index written by 1.2.0 (no lineage tables, cursors at end of file, one replay already stored)
-  /// is repaired in place: the replay disappears and live classification survives.
+  /// is repaired in place: the replay no longer counts and live classification survives.
   @Test func upgradesExistingIndexInPlace() async throws {
     let root = makeTempDirectory().resolvingSymlinksInPath()
     let dir = makeTempDirectory()
@@ -366,27 +366,15 @@ extension UsageTests {
     try db.execute(
       "CREATE TABLE cursors(id TEXT PRIMARY KEY, data BLOB); CREATE TABLE events(id TEXT PRIMARY KEY, data BLOB, size INTEGER);"
     )
-    let putEvent = try db.prepare("INSERT INTO events VALUES(?,?,?)")
     let putCursor = try db.prepare("INSERT INTO cursors VALUES(?,?)")
     var stored = 0
     for (name, body) in files {
       let url = root.appendingPathComponent(name)
       try Data(body.utf8).write(to: url)
-      var cursor = Cursor()
-      for text in body.split(separator: "\n") {
-        let fields = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Fields)
-        guard let (key, parsed, _) = try CodexUsageProvider.parse(fields, cursor: &cursor) else { continue }
-        var event = parsed
+      let cursor = try OldIndex.store(body, in: db) { event in
         event.realtime = stored == 0
-        try putEvent.bind([
-          .text(digest(Data(key.utf8))), .blob(try JSONEncoder().encode(event)),
-          .int(Int64(event.counts.total ?? 0)),
-        ]).run()
         stored += 1
       }
-      let data = Data(body.utf8)
-      cursor.offset = UInt64(data.count)
-      cursor.signature = digest(data.suffix(256))
       var meta = stat()
       #expect(stat(url.path, &meta) == 0)
       try putCursor.bind([
@@ -401,10 +389,56 @@ extension UsageTests {
     #expect(snapshot.coverage[.codex]?.live == 1)
     do {  // scoped so the statement releases its read lock before the next scan
       let version = try db.prepare("PRAGMA user_version")
-      #expect(try version.step() && version.int(0) == 2)  // v1 then v2 in one pass
+      #expect(try version.step() && version.int(0) == 3)
     }
     // A second pass is a no-op.
     let again = try await UsageIndex(directory: dir, roots: [.codex: root]).scan()
     #expect(again.bytesRead == 0 && again.buckets.first?.tokens == 60 && again.coverage[.codex]?.live == 1)
+  }
+}
+
+/// Index rows as versions 1.2 to 1.5 stored them. A copy on purpose: it must not follow the app.
+enum OldIndex {
+  /// The tables of 1.3 to 1.5.
+  static let schema = """
+    CREATE TABLE cursors(id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE events(id TEXT PRIMARY KEY, data BLOB, size INTEGER, certain INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE codex_states(state TEXT PRIMARY KEY, event TEXT NOT NULL); PRAGMA user_version=2;
+    """
+
+  struct Event: Codable {
+    var origin: UsageOrigin?
+    var realtime: Bool?
+    var source: LocalSource
+    var model: String
+    var date: Date
+    var counts: Counts
+    var shortWrite: Int?
+    var longWrite: Int?
+    var uncertain = false
+    var rawOrigin: String?
+  }
+
+  /// Files every request of a Codex log and returns the state at its end.
+  static func store(_ log: String, in db: SQLiteConnection, columns: Int = 3, _ change: (inout Event) -> Void) throws -> Cursor {
+    let put = try db.prepare("INSERT INTO events VALUES(\(Array(repeating: "?", count: columns).joined(separator: ",")))")
+    var cursor = Cursor()
+    for text in log.split(separator: "\n") {
+      let fields = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Fields)
+      guard let (key, e, _) = try CodexUsageProvider.parse(fields, cursor: &cursor) else { continue }
+      var event = Event(
+        origin: e.origin, realtime: false, source: e.source, model: e.model, date: e.date, counts: e.counts, uncertain: e.uncertain,
+        rawOrigin: e.rawOrigin)
+      change(&event)
+      try put.bind(
+        Array(
+          [.text(digest(Data(key.utf8))), .blob(try JSONEncoder().encode(event)), .int(Int64(e.counts.total ?? 0)), .int(e.uncertain ? 0 : 1)]
+            .prefix(columns))
+      ).run()
+    }
+    let data = Data(log.utf8)
+    cursor.offset = UInt64(data.count)
+    cursor.signature = digest(data.suffix(256))
+    return cursor
   }
 }

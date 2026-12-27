@@ -1,478 +1,66 @@
 {
-  "version": "2026.12.22-standard",
-  "entries": [
-    {
-      "provider": "Codex",
-      "model": "gpt-6.3-astra",
-      "displayName": "GPT-6.3 Astra",
-      "unit": "USD/MTok",
-      "source": "https://developers.openai.com/api/docs/pricing",
-      "verified": "2026-12-19",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 30m/12h",
-      "standard": {
-        "input": 8,
-        "output": 40,
-        "cached": 0.4,
-        "shortWrite": 10,
-        "longWrite": 20
-      },
-      "threshold": 272000,
-      "extended": {
-        "input": 16,
-        "output": 60,
-        "cached": 0.8,
-        "shortWrite": 20,
-        "longWrite": 40
-      }
-    },
-    {
-      "provider": "Codex",
-      "model": "gpt-6.2-astra",
-      "displayName": "GPT-6.2 Astra",
-      "unit": "USD/MTok",
-      "source": "https://openai.com/index/introducing-gpt-6-2-astra-sol/",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 30m/12h",
-      "standard": {
-        "input": 8,
-        "output": 40,
-        "cached": 0.4,
-        "shortWrite": 10,
-        "longWrite": 20
-      },
-      "threshold": 272000,
-      "extended": {
-        "input": 16,
-        "output": 60,
-        "cached": 0.8,
-        "shortWrite": 20,
-        "longWrite": 40
-      }
-    },
-    {
-      "provider": "Codex",
-      "model": "gpt-6.2-sol",
-      "displayName": "GPT-6.2 Sol",
-      "unit": "USD/MTok",
-      "source": "https://developers.openai.com/api/docs/pricing",
-      "verified": "2026-12-19",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 30m/12h",
-      "standard": {
-        "input": 2,
-        "output": 10,
-        "cached": 0.1,
-        "shortWrite": 2.5,
-        "longWrite": 5
-      },
-      "threshold": 272000,
-      "extended": {
-        "input": 4,
-        "output": 15,
-        "cached": 0.2,
-        "shortWrite": 5,
-        "longWrite": 10
-      }
-    },
-    {
-      "provider": "Codex",
-      "model": "gpt-6.1-terra",
-      "displayName": "GPT-6.1 Terra",
-      "unit": "USD/MTok",
-      "source": "https://developers.openai.com/api/docs/pricing",
-      "verified": "2026-12-19",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 30m/12h",
-      "standard": {
-        "input": 1,
-        "output": 5,
-        "cached": 0.05,
-        "shortWrite": 1.25,
-        "longWrite": 2.5
-      },
-      "threshold": 272000,
-      "extended": {
-        "input": 2,
-        "output": 7.5,
-        "cached": 0.1,
-        "shortWrite": 2.5,
-        "longWrite": 5
-      }
-    },
-    {
-      "provider": "Codex",
-      "model": "gpt-6-luna",
-      "displayName": "GPT-6 Luna",
-      "unit": "USD/MTok",
-      "source": "https://developers.openai.com/api/docs/pricing",
-      "verified": "2026-12-19",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 30m/12h",
-      "standard": {
-        "input": 0.1,
-        "output": 0.5,
-        "cached": 0.01,
-        "shortWrite": 0.125,
-        "longWrite": 0.25
-      },
-      "threshold": 272000,
-      "extended": {
-        "input": 0.2,
-        "output": 0.75,
-        "cached": 0.02,
-        "shortWrite": 0.25,
-        "longWrite": 0.5
-      }
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-5-5",
-      "displayName": "Claude Opus 5.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 4,
-        "output": 20,
-        "cached": 0.2,
-        "shortWrite": 5,
-        "longWrite": 8
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-sonnet-5-5",
-      "displayName": "Claude Sonnet 5.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 2,
-        "output": 10,
-        "cached": 0.1,
-        "shortWrite": 2.5,
-        "longWrite": 4
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-sonnet-5",
-      "displayName": "Claude Sonnet 5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 2,
-        "output": 10,
-        "cached": 0.2,
-        "shortWrite": 2.5,
-        "longWrite": 4
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-haiku-5-5",
-      "displayName": "Claude Haiku 5.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 0.1,
-        "output": 0.5,
-        "cached": 0.01,
-        "shortWrite": 0.125,
-        "longWrite": 0.2
-      },
-      "threshold": 100000,
-      "extended": {
-        "input": 0.5,
-        "output": 2.5,
-        "cached": 0.05,
-        "shortWrite": 0.625,
-        "longWrite": 1
-      }
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-5",
-      "displayName": "Claude Opus 5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 5,
-        "output": 25,
-        "cached": 0.5,
-        "shortWrite": 6.25,
-        "longWrite": 10
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-sonnet-4-6",
-      "displayName": "Claude Sonnet 4.6",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-19",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 3,
-        "output": 15,
-        "cached": 0.3,
-        "shortWrite": 3.75,
-        "longWrite": 6
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-5-6",
-      "displayName": "Claude Opus 5.6",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 4,
-        "output": 20,
-        "cached": 0.2,
-        "shortWrite": 5,
-        "longWrite": 8
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-sonnet-5-6",
-      "displayName": "Claude Sonnet 5.6",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 2,
-        "output": 10,
-        "cached": 0.1,
-        "shortWrite": 2.5,
-        "longWrite": 4
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-fable-5-2",
-      "displayName": "Claude Fable 5.2",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 8,
-        "output": 40,
-        "cached": 0.2,
-        "shortWrite": 10,
-        "longWrite": 16
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-fable-5-1",
-      "displayName": "Claude Fable 5.1",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 10,
-        "output": 50,
-        "cached": 0.25,
-        "shortWrite": 12.5,
-        "longWrite": 20
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-fable-5",
-      "displayName": "Claude Fable 5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 10,
-        "output": 50,
-        "cached": 1,
-        "shortWrite": 12.5,
-        "longWrite": 20
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-4-8",
-      "displayName": "Claude Opus 4.8",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 5,
-        "output": 25,
-        "cached": 0.5,
-        "shortWrite": 6.25,
-        "longWrite": 10
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-4-7",
-      "displayName": "Claude Opus 4.7",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 5,
-        "output": 25,
-        "cached": 0.5,
-        "shortWrite": 6.25,
-        "longWrite": 10
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-4-6",
-      "displayName": "Claude Opus 4.6",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 5,
-        "output": 25,
-        "cached": 0.5,
-        "shortWrite": 6.25,
-        "longWrite": 10
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-4-5",
-      "displayName": "Claude Opus 4.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 5,
-        "output": 25,
-        "cached": 0.5,
-        "shortWrite": 6.25,
-        "longWrite": 10
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-opus-4-1",
-      "displayName": "Claude Opus 4.1",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 15,
-        "output": 75,
-        "cached": 1.5,
-        "shortWrite": 18.75,
-        "longWrite": 30
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-sonnet-4-5",
-      "displayName": "Claude Sonnet 4.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 3,
-        "output": 15,
-        "cached": 0.3,
-        "shortWrite": 3.75,
-        "longWrite": 6
-      },
-      "threshold": null,
-      "extended": null
-    },
-    {
-      "provider": "Claude Code",
-      "model": "claude-haiku-4-5",
-      "displayName": "Claude Haiku 4.5",
-      "unit": "USD/MTok",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "verified": "2026-12-22",
-      "effective": "2026-12-22",
-      "conditions": "Global Standard text. Current snapshot reprices history. Cache writes 5m/1h",
-      "standard": {
-        "input": 1,
-        "output": 5,
-        "cached": 0.1,
-        "shortWrite": 1.25,
-        "longWrite": 2
-      },
-      "threshold": null,
-      "extended": null
-    }
-  ]
+"version": "2026.12.27-standard",
+"entries": [
+{"provider": "anthropic", "model": "claude-fable-5-2", "displayName": "Claude Fable 5.2", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-11-09", "conditions": "Standard processing", "standard": {"input": 8, "output": 40, "cached": 0.2, "shortWrite": 10, "longWrite": 16}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-fable-5-1", "displayName": "Claude Fable 5.1", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-09-01", "conditions": "Standard processing", "standard": {"input": 10, "output": 50, "cached": 0.25, "shortWrite": 12.5, "longWrite": 20}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-fable-5", "displayName": "Claude Fable 5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-06-09", "conditions": "Standard processing", "standard": {"input": 10, "output": 50, "cached": 1, "shortWrite": 12.5, "longWrite": 20}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-mythos-5-2", "displayName": "Claude Mythos 5.2", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-11-09", "conditions": "Standard processing", "standard": {"input": 8, "output": 40, "cached": 0.2, "shortWrite": 10, "longWrite": 16}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-mythos-5-1", "displayName": "Claude Mythos 5.1", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-09-01", "conditions": "Standard processing", "standard": {"input": 10, "output": 50, "cached": 0.25, "shortWrite": 12.5, "longWrite": 20}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-mythos-5", "displayName": "Claude Mythos 5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-06-09", "conditions": "Standard processing", "standard": {"input": 10, "output": 50, "cached": 1, "shortWrite": 12.5, "longWrite": 20}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-5-6", "displayName": "Claude Opus 5.6", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-12-21", "conditions": "Standard processing", "standard": {"input": 4, "output": 20, "cached": 0.2, "shortWrite": 5, "longWrite": 8}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-5-5", "displayName": "Claude Opus 5.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-09-22", "conditions": "Standard processing", "standard": {"input": 4, "output": 20, "cached": 0.2, "shortWrite": 5, "longWrite": 8}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-5", "displayName": "Claude Opus 5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-07-24", "conditions": "Standard processing", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-4-8", "displayName": "Claude Opus 4.8", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-05-28", "conditions": "Standard processing", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-4-7", "displayName": "Claude Opus 4.7", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-04-16", "conditions": "Standard processing", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "modes": {"fast": {"factor": 6}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-4-6", "displayName": "Claude Opus 4.6", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-03-13", "conditions": "Standard processing", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "modes": {"fast": {"factor": 6}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}, "past": [{"from": "2026-02-05", "until": "2026-02-17", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "threshold": 200000, "extended": {"input": 10, "output": 37.5, "cached": 1, "shortWrite": 12.5, "longWrite": 20}, "modes": {"fast": {"factor": 3}, "batch": {"factor": 0.5}, "us": {"factor": 1.1}}}, {"from": "2026-02-17", "until": "2026-03-13", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "threshold": 200000, "extended": {"input": 10, "output": 37.5, "cached": 1, "shortWrite": 12.5, "longWrite": 20}}]},
+{"provider": "anthropic", "model": "claude-opus-4-5", "displayName": "Claude Opus 4.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2025-11-24", "conditions": "Standard processing", "standard": {"input": 5, "output": 25, "cached": 0.5, "shortWrite": 6.25, "longWrite": 10}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-4-1", "displayName": "Claude Opus 4.1", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2025-08-05", "conditions": "Standard processing", "standard": {"input": 15, "output": 75, "cached": 1.5, "shortWrite": 18.75, "longWrite": 30}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-opus-4", "displayName": "Claude Opus 4", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2025-05-22", "conditions": "Standard processing", "standard": {"input": 15, "output": 75, "cached": 1.5, "shortWrite": 18.75, "longWrite": 30}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-sonnet-5-6", "displayName": "Claude Sonnet 5.6", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-12-21", "conditions": "Standard processing", "standard": {"input": 2, "output": 10, "cached": 0.1, "shortWrite": 2.5, "longWrite": 4}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-sonnet-5-5", "displayName": "Claude Sonnet 5.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-10-07", "conditions": "Standard processing", "standard": {"input": 2, "output": 10, "cached": 0.1, "shortWrite": 2.5, "longWrite": 4}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}, "past": [{"from": "2026-09-28", "until": "2026-10-07", "standard": {"input": 2, "output": 10, "cached": 0.2, "shortWrite": 2.5, "longWrite": 4}}]},
+{"provider": "anthropic", "model": "claude-sonnet-5", "displayName": "Claude Sonnet 5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-06-30", "conditions": "Standard processing", "standard": {"input": 2, "output": 10, "cached": 0.2, "shortWrite": 2.5, "longWrite": 4}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-03-13", "conditions": "Standard processing", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}, "past": [{"from": "2026-02-17", "until": "2026-03-13", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "threshold": 200000, "extended": {"input": 6, "output": 22.5, "cached": 0.6, "shortWrite": 7.5, "longWrite": 12}}]},
+{"provider": "anthropic", "model": "claude-sonnet-4-5", "displayName": "Claude Sonnet 4.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-05-01", "conditions": "Standard processing", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}, "past": [{"from": "2025-09-29", "until": "2026-05-01", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "threshold": 200000, "extended": {"input": 6, "output": 22.5, "cached": 0.6, "shortWrite": 7.5, "longWrite": 12}}]},
+{"provider": "anthropic", "model": "claude-sonnet-4", "displayName": "Claude Sonnet 4", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-05-01", "conditions": "Standard processing", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}, "past": [{"from": "2025-05-22", "until": "2026-05-01", "standard": {"input": 3, "output": 15, "cached": 0.3, "shortWrite": 3.75, "longWrite": 6}, "threshold": 200000, "extended": {"input": 6, "output": 22.5, "cached": 0.6, "shortWrite": 7.5, "longWrite": 12}}]},
+{"provider": "anthropic", "model": "claude-haiku-5-5", "displayName": "Claude Haiku 5.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2026-10-07", "conditions": "Standard processing", "standard": {"input": 0.1, "output": 0.5, "cached": 0.01, "shortWrite": 0.125, "longWrite": 0.2}, "threshold": 100000, "extended": {"input": 0.5, "output": 2.5, "cached": 0.05, "shortWrite": 0.625, "longWrite": 1}, "modes": {"batch": {"factor": 0.5}, "us": {"factor": 1.1}}, "calls": {"webSearch": 0.01}},
+{"provider": "anthropic", "model": "claude-haiku-4-5", "displayName": "Claude Haiku 4.5", "unit": "USD/MTok", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "verified": "2026-12-27", "effective": "2025-10-15", "conditions": "Standard processing", "standard": {"input": 1, "output": 5, "cached": 0.1, "shortWrite": 1.25, "longWrite": 2}, "modes": {"batch": {"factor": 0.5}}, "calls": {"webSearch": 0.01}},
+{"provider": "openai", "model": "gpt-6.3-astra", "displayName": "GPT-6.3 Astra", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 8, "output": 40, "cached": 0.4, "shortWrite": 10, "longWrite": 20}, "threshold": 272000, "extended": {"input": 16, "output": 60, "cached": 0.8, "shortWrite": 20, "longWrite": 40}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-6.2-astra", "displayName": "GPT-6.2 Astra", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 8, "output": 40, "cached": 0.4, "shortWrite": 10, "longWrite": 20}, "threshold": 272000, "extended": {"input": 16, "output": 60, "cached": 0.8, "shortWrite": 20, "longWrite": 40}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "ultrafast": {"factor": 6}}, "past": [{"until": "2027-03-01", "standard": {"input": 8, "output": 40, "cached": 0.4, "shortWrite": 10, "longWrite": 20}, "threshold": 272000, "extended": {"input": 16, "output": 60, "cached": 0.8, "shortWrite": 20, "longWrite": 40}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "ultrafast": {"factor": 3}}}]},
+{"provider": "openai", "model": "gpt-6.2-sol", "displayName": "GPT-6.2 Sol", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 2, "output": 10, "cached": 0.1, "shortWrite": 2.5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 4, "output": 15, "cached": 0.2, "shortWrite": 5, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "ultrafast": {"factor": 6}}, "past": [{"until": "2027-03-01", "standard": {"input": 2, "output": 10, "cached": 0.1, "shortWrite": 2.5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 4, "output": 15, "cached": 0.2, "shortWrite": 5, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}, "ultrafast": {"factor": 3}}}]},
+{"provider": "openai", "model": "gpt-6.1-sol", "displayName": "GPT-6.1 Sol", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 2, "output": 10, "cached": 0.1, "shortWrite": 2.5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 4, "output": 15, "cached": 0.2, "shortWrite": 5, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-6.1-terra", "displayName": "GPT-6.1 Terra", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1, "output": 5, "cached": 0.05, "shortWrite": 1.25, "longWrite": 2.5}, "threshold": 272000, "extended": {"input": 2, "output": 7.5, "cached": 0.1, "shortWrite": 2.5, "longWrite": 5}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-6-astra", "displayName": "GPT-6 Astra", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 10, "output": 50, "cached": 1, "shortWrite": 12.5, "longWrite": 25}, "threshold": 272000, "extended": {"input": 20, "output": 75, "cached": 2, "shortWrite": 25, "longWrite": 50}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-6-sol", "displayName": "GPT-6 Sol", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 2, "output": 10, "cached": 0.2, "shortWrite": 2.5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 4, "output": 15, "cached": 0.4, "shortWrite": 5, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-6-luna", "displayName": "GPT-6 Luna", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 0.1, "output": 0.5, "cached": 0.01, "shortWrite": 0.125, "longWrite": 0.25}, "threshold": 272000, "extended": {"input": 0.2, "output": 0.75, "cached": 0.02, "shortWrite": 0.25, "longWrite": 0.5}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.6-sol", "displayName": "GPT-5.6 Sol", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "effective": "2026-11-30", "conditions": "Standard processing, text tokens. The promotion was guaranteed until 2026-11-21; its last day is not published", "standard": {"input": 5, "output": 30, "cached": 0.5, "shortWrite": 6.25, "longWrite": 12.5}, "threshold": 272000, "extended": {"input": 10, "output": 45, "cached": 1, "shortWrite": 12.5, "longWrite": 25}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}, "past": [{"until": "2026-08-21", "standard": {"input": 5, "output": 30, "cached": 0.5, "shortWrite": 6.25, "longWrite": 12.5}, "threshold": 272000, "extended": {"input": 10, "output": 45, "cached": 1, "shortWrite": 12.5, "longWrite": 25}}, {"from": "2026-08-21", "until": "2026-11-21", "standard": {"input": 4, "output": 20, "cached": 0.4, "shortWrite": 5, "longWrite": 10}, "threshold": 272000, "extended": {"input": 8, "output": 30, "cached": 0.8, "shortWrite": 10, "longWrite": 20}}, {"from": "2026-11-21", "until": "2026-11-30", "standard": {"input": 4, "output": 20, "cached": 0.4, "shortWrite": 5, "longWrite": 10}, "threshold": 272000, "extended": {"input": 8, "output": 30, "cached": 0.8, "shortWrite": 10, "longWrite": 20}, "assumed": true}]},
+{"provider": "openai", "model": "gpt-5.6-terra", "displayName": "GPT-5.6 Terra", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "effective": "2026-07-30", "conditions": "Standard processing, text tokens", "standard": {"input": 2, "output": 12, "cached": 0.2, "shortWrite": 2.5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 4, "output": 18, "cached": 0.4, "shortWrite": 5, "longWrite": 10}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}, "past": [{"until": "2026-07-30", "standard": {"input": 2.5, "output": 15, "cached": 0.25, "shortWrite": 3.125, "longWrite": 6.25}, "threshold": 272000, "extended": {"input": 5, "output": 22.5, "cached": 0.5, "shortWrite": 6.25, "longWrite": 12.5}}]},
+{"provider": "openai", "model": "gpt-5.6-luna", "displayName": "GPT-5.6 Luna", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "effective": "2026-07-30", "conditions": "Standard processing, text tokens", "standard": {"input": 0.2, "output": 1.2, "cached": 0.02, "shortWrite": 0.25, "longWrite": 0.5}, "threshold": 272000, "extended": {"input": 0.4, "output": 1.8, "cached": 0.04, "shortWrite": 0.5, "longWrite": 1}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}, "past": [{"until": "2026-07-30", "standard": {"input": 1, "output": 6, "cached": 0.1, "shortWrite": 1.25, "longWrite": 2.5}, "threshold": 272000, "extended": {"input": 2, "output": 9, "cached": 0.2, "shortWrite": 2.5, "longWrite": 5}}]},
+{"provider": "openai", "model": "gpt-5.5", "displayName": "GPT-5.5", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 5, "output": 30, "cached": 0.5, "shortWrite": 5, "longWrite": 5}, "threshold": 272000, "extended": {"input": 10, "output": 45, "cached": 1, "shortWrite": 10, "longWrite": 10}, "modes": {"fast": {"factor": 2.5}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.4", "displayName": "GPT-5.4", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 2.5, "output": 15, "cached": 0.25, "shortWrite": 2.5, "longWrite": 2.5}, "threshold": 272000, "extended": {"input": 5, "output": 22.5, "cached": 0.5, "shortWrite": 5, "longWrite": 5}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.4-mini", "displayName": "GPT-5.4 mini", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 0.75, "output": 4.5, "cached": 0.075, "shortWrite": 0.75, "longWrite": 0.75}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.4-nano", "displayName": "GPT-5.4 nano", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 0.2, "output": 1.25, "cached": 0.02, "shortWrite": 0.2, "longWrite": 0.2}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.3-codex", "displayName": "GPT-5.3-Codex", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.75, "output": 14, "cached": 0.175, "shortWrite": 1.75, "longWrite": 1.75}, "modes": {"fast": {"factor": 2}, "batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.2-codex", "displayName": "GPT-5.2-Codex", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.75, "output": 14, "cached": 0.175, "shortWrite": 1.75, "longWrite": 1.75}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.2", "displayName": "GPT-5.2", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.75, "output": 14, "cached": 0.175, "shortWrite": 1.75, "longWrite": 1.75}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.1-codex-max", "displayName": "GPT-5.1-Codex-Max", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.1-codex", "displayName": "GPT-5.1-Codex", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5.1", "displayName": "GPT-5.1", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5-codex", "displayName": "GPT-5-Codex", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "openai", "model": "gpt-5", "displayName": "GPT-5", "unit": "USD/MTok", "source": "https://developers.openai.com/api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing, text tokens", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "modes": {"batch": {"factor": 0.5}}},
+{"provider": "google", "model": "gemini-3.8-flash", "displayName": "Gemini 3.8 Flash", "unit": "USD/MTok", "source": "https://ai.google.dev/gemini-api/docs/pricing", "verified": "2026-12-27", "effective": "2027-01-01", "conditions": "Standard processing. Output includes thinking; cache storage is not counted", "standard": {"input": 1.5, "output": 7.5, "cached": 0.15, "shortWrite": 1.5, "longWrite": 1.5}, "past": [{"until": "2027-01-01", "standard": {"input": 0.75, "output": 3.75, "cached": 0.075, "shortWrite": 0.75, "longWrite": 0.75}}]},
+{"provider": "google", "model": "gemini-3.1-pro-preview", "displayName": "Gemini 3.1 Pro Preview", "unit": "USD/MTok", "source": "https://ai.google.dev/gemini-api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing. Output includes thinking; cache storage is not counted", "standard": {"input": 2, "output": 12, "cached": 0.2, "shortWrite": 2, "longWrite": 2}, "threshold": 200000, "extended": {"input": 4, "output": 18, "cached": 0.4, "shortWrite": 4, "longWrite": 4}},
+{"provider": "google", "model": "gemini-2.5-pro", "displayName": "Gemini 2.5 Pro", "unit": "USD/MTok", "source": "https://ai.google.dev/gemini-api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing. Output includes thinking; cache storage is not counted", "standard": {"input": 1.25, "output": 10, "cached": 0.125, "shortWrite": 1.25, "longWrite": 1.25}, "threshold": 200000, "extended": {"input": 2.5, "output": 15, "cached": 0.25, "shortWrite": 2.5, "longWrite": 2.5}},
+{"provider": "google", "model": "gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "unit": "USD/MTok", "source": "https://ai.google.dev/gemini-api/docs/pricing", "verified": "2026-12-27", "conditions": "Standard processing. Output includes thinking; cache storage is not counted", "standard": {"input": 0.3, "output": 2.5, "cached": 0.03, "shortWrite": 0.3, "longWrite": 0.3}}
+],
+"exchange": [
+{"date": "2026-03-31", "base": "CNY", "source": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125217/125925/2026033109054026346/index.html", "values": {"USD": 6.9194, "EUR": 7.9302}},
+{"date": "2026-06-30", "base": "CNY", "source": "https://www.chinamoney.com.cn/chinese/ccprnoticecontent/index.html?searchDate=2026-06-30", "values": {"USD": 6.8109, "EUR": 7.7671}},
+{"date": "2026-09-30", "base": "CNY", "source": "https://www.news.cn/20260930/e86e652aa4e041bc92625567a376de74/c.html", "values": {"USD": 6.7351}},
+{"date": "2026-10-30", "base": "CNY", "source": "https://www.news.cn/20261030/5d4fd6fb425c441c994c572d9c068456/c.html", "values": {"USD": 6.7138}},
+{"date": "2026-11-30", "base": "CNY", "source": "https://www.chinamoney.com.cn/chinese/ccprnoticecontent/index.html?searchDate=2026-11-30", "values": {"USD": 6.708}},
+{"date": "2026-12-16", "base": "EUR", "source": "https://eur-lex.europa.eu/eli/C/2026/6427/oj/eng/pdf", "values": {"USD": 0.934230194, "TRY": 0.018217292}},
+{"date": "2026-12-24", "base": "CNY", "source": "https://www.chinamoney.com.cn/chinese/ccprnoticecontent/index.html?searchDate=2026-12-24", "values": {"USD": 6.704, "EUR": 7.1581, "JPY": 0.041447, "HKD": 0.85545, "GBP": 8.5509, "SGD": 5.1534, "KRW": 0.005016555}},
+{"date": "2026-12-24", "base": "TWD", "source": "https://focustaiwan.tw/business/202612240012", "values": {"USD": 33.043}},
+{"date": "2026-12-25", "base": "CNY", "source": "https://www.chinamoney.com.cn/chinese/ccprnoticecontent/index.html?searchDate=2026-12-25", "values": {"USD": 6.7004, "EUR": 7.1619, "JPY": 0.041342, "HKD": 0.85483, "GBP": 8.5541, "SGD": 5.1491, "KRW": 0.005010773}}
+]
 }

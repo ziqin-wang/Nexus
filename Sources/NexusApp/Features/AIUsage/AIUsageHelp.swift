@@ -23,12 +23,18 @@ struct AIUsageHelpView: View {
                 VStack(alignment: .leading, spacing: NX.Space.l) {
                     section(L("What this page does"), symbol: "sparkles", [
                         L("NEXUS keeps a local log of how you use AI tools. It never signs in to a provider, never reads browser data or tokens, and never calls private APIs."),
-                        L("Grant access for offline, incremental Claude Code and Codex usage. Manual and CSV entries stay separate."),
+                        L("Allowed once, it reads the logs that Claude Code, Codex, Claude Desktop, Gemini CLI and Antigravity write on this Mac, offline and by itself. Manual and CSV entries stay separate."),
+                        L("Websites, other devices and tools that keep no counts cannot be seen from here."),
                     ])
                     section(L("Prices"), symbol: "tag", [
                         L("Costs are what the same calls would cost through the API at list price. They are not a bill."),
-                        L("Turn on price updates in the Prices tab and new models get their price without updating NEXUS. Until then a new model is estimated from the closest version, marked “≈”."),
+                        L("Turn on price updates in the Prices tab and new models get their price without updating NEXUS. Until then a new model is estimated from the closest version. Estimates are marked “≈” and never added to the cost."),
+                        L("Usage keeps the price that applied at its time. The Prices tab can value everything at today's prices instead."),
                         L("Click any model in the Prices tab to enter your own price; it always wins."),
+                    ])
+                    section(L("Official Limits"), symbol: "gauge.with.dots.needle.33percent", [
+                        L("Some tools write down what the provider says about your limits. The overview shows the last statement, its age and when the limit starts again. It includes your other devices."),
+                        L("Cost, what you really pay and limits are three different things. NEXUS never turns one into another."),
                     ])
                     section(L("Adding a record"), symbol: "square.and.pencil", [
                         L("Tool: the product name exactly as you want it grouped, for example the assistant or code model you use."),

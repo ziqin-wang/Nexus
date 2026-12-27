@@ -20,11 +20,13 @@ Stores (NexusCore)        AppContainer · Workspace · *Store（@MainActor @Obse
 Services                  LiveAccessGate · RepeatingTask · RefreshPolicy · NotificationDispatcher · TerminalLauncher · PriceDownload
 Providers                 LocalMetricsProvider · ServerMetricsProvider · NetworkObservationSource（System / Simulated）
 Logic                     LinuxParsers · RemoteQuery · SubscriptionMath · AIUsageMath · ConfigBundle
-                          PriceRegistry · PriceFeed · PriceBook（内置、公开价目表、自填与估算的合并，见 PRICING_SOURCES.md）
+                          UsageDashboard · UsageSnapshot · UsageQuota（用量的汇总、口径与额度，见第 10 节）
+                          ModelIdentity · PriceRegistry · PriceFeed · PricePackage · PriceBook · ExchangeBook（见 PRICING_SOURCES.md）
                           NaturalDate · ResearchCapture · SubscriptionCapture（一句话录入）
                           ResearchInsight（实验对比、议程、报告）· SubscriptionExport（CSV、日历）
                           NetworkEpisodes · NetworkRange（网络历史的规则与区间，见 NETWORK.md）
 Data                      DataDirectory · JSONFileStore · DocumentWriter · HistoryStore(SQLite) · SecretStore
+                          UsageLogs · ZstdDecoder · UsageLedger(SQLite) · UsageIndex（AI 用量）
 Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Localization · Validation · Formatting
 ```
 
@@ -37,6 +39,7 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 
 `AppContainer`（应用生命周期内唯一）持有：
 - `SettingsStore`（全局 `settings.json`）
+- `LocalUsageStore`（AI 用量，`Usage/`）与 `PriceUpdater`（公开价格，`Prices/`），互不持有对方
 - `LiveAccessGate`（当前模式）
 - `LocalMonitorStore` + 本机历史库 `local-history.sqlite`（本机数据在两种模式下都是真实的）
 - 当前 `Workspace`
@@ -100,5 +103,40 @@ Domain / Foundation       值类型模型 · Measured<T> · DataProvenance · Lo
 | 新的本机指标 | 在 `LocalSnapshot` 增加 `Measured<T>` 字段，在 `SystemMetricsSampler` 中采集，在 `LocalSeries` 中加历史序列 |
 | 新的服务器数据源（如 ROCm、DCGM） | 实现 `ServerMetricsProvider`；若需远程命令，扩展 `RemoteQuery` 的常量白名单并补充解析器与测试 |
 | 新的模块 | 在 `AppModule` 和 `DashboardCard` 中登记，新增 Store（放入 `Workspace`）与 `Features/<Module>` 视图 |
-| 官方 AI 用量接口 | 新建 Provider 产出 `AIUsageRecord(provenance: .official)`，经 `LiveAccessGate` 授权，只在用户配置后启用 |
+| 新的 AI 工具 | 在 `LocalSource` 增加一项，在 `LogFolder` 登记目录与文件名规则，写一个把日志行转成 `UsageReading` 的解析器；入库、去重、计价和界面无需改动 |
 | 新语言 | 新增 `AppLanguage` case 与对应翻译表，`check_l10n.py` 可复用 |
+
+## 10. AI 用量
+
+```
+日志文件 ─ UsageWatcher（FSEvents）与 RecentUsageFiles（轮询）发现变化
+   │        LogFolder / LogFile：哪些文件算日志，能否安全打开
+   ▼
+解析器     ClaudeUsage · CodexUsage · GeminiUsage：一行日志 → UsageReading（计数 + 证据）
+   ▼
+UsageLedger  usage.sqlite：事实一行一条；计入、有疑义、重放是由事实推出的结论
+   ▼
+UsageIndex   按 15 分钟汇总 → UsageSnapshot ◀─ PriceBook ◀─ 价格文件
+   ▼
+LocalUsageStore（主线程）→ UsageDashboard → 概览、控制台卡片、菜单栏、订阅详情
+
+PriceUpdater ─ PublicPriceDownload（唯一联网处）→ Prices/ 目录 → 通知重新计价
+```
+
+**从 1.5 保留**　增量读取、完整行解析、事务提交、按设备号与 inode 跟踪文件、实时与补录走同一条路径、只存计数、`UsageDashboard` 作为各页面唯一的汇总入口。它们在合成数据上表现正确，没有理由重写。
+
+**在 1.6.0 改动**
+
+| 部分 | 原因 |
+|---|---|
+| 去重由“比较计数后删除”改为“保存事实、推出结论” | 旧规则会删掉恰好同数的真实请求，也认不出换了时间戳的副本，而且删除后无法更正 |
+| 数据库结构 3：列存储代替 JSON，15 分钟汇总增量更新 | 旧版一条记录变化就要重读全部历史 |
+| 价格键由“工具 + 模型”改为“厂商 + 模型”，每个模型带历史 | 同一模型在不同工具里价格相同；历史用量需要当时的价格 |
+| 采集、历史、计价、显示各自独立 | 旧版停止采集后既看不到历史，也不能重新计价 |
+| 价格下载从用量存储中拆出 | 旧版由用量存储发起下载，时机会受使用情况影响 |
+
+**没有做的事**
+
+- *独立的沙盒进程*：评估后没有采用。应用本身没有启用系统沙盒（SSH 和终端功能需要），单独为采集建立受限进程意味着额外的打包、签名、进程间通信和故障处理，而解析器只读取本机文件、不执行内容，也没有第三方依赖。现在的做法是把联网能力限制在 `PriceDownload.swift` 一个文件，并用 `UsageIsolationTests` 静态检查：采集核心的源文件不得引用任何网络、进程或界面接口，价格组件不得引用用量数据，项目不得引入依赖。这是源码层面的约束，不是系统强制的权限。
+- *预聚合与缓存*：8 万条请求、2000 个文件的合成数据上，启动 0.46 秒，新增一条约 1 毫秒，计算 100 次页面合计 16 毫秒，没有必要再加一层。
+- *通用的“其他工具”适配器*：每种工具的字段含义都不同，通用猜测会得到错误的数字。

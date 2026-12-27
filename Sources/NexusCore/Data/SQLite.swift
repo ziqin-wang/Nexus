@@ -5,6 +5,8 @@ public struct SQLiteError: Error, LocalizedError, Sendable {
     public let code: Int32
     public let message: String
     public var errorDescription: String? { "SQLite error \(code): \(message)" }
+    /// The file is damaged or no database at all.
+    var isDamage: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
 }
 
 private let SQLITE_TRANSIENT_PTR = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -57,6 +59,8 @@ final class SQLiteConnection {
     }
 
     var changes: Int { Int(sqlite3_changes(handle)) }
+    /// Row number of the last insert.
+    var lastID: Int64 { sqlite3_last_insert_rowid(handle) }
 }
 
 final class SQLiteStatement {
@@ -98,12 +102,28 @@ final class SQLiteStatement {
         while try step() {}
     }
 
+    /// Ends a query early. An open one keeps the database locked.
+    func reset() { sqlite3_reset(stmt) }
+
     func double(_ col: Int32) -> Double { sqlite3_column_double(stmt, col) }
     func int(_ col: Int32) -> Int64 { sqlite3_column_int64(stmt, col) }
     func text(_ col: Int32) -> String? { sqlite3_column_text(stmt, col).map { String(cString: $0) } }
     func blob(_ col: Int32) -> Data? {
         guard let p = sqlite3_column_blob(stmt, col) else { return nil }
         return Data(bytes: p, count: Int(sqlite3_column_bytes(stmt, col)))
+    }
+    var columnCount: Int32 { sqlite3_column_count(stmt) }
+    func isNull(_ col: Int32) -> Bool { sqlite3_column_type(stmt, col) == SQLITE_NULL }
+    func optional(_ col: Int32) -> Int64? { isNull(col) ? nil : sqlite3_column_int64(stmt, col) }
+    /// Whatever the column holds, to be written elsewhere unchanged.
+    func value(_ col: Int32) -> SQLiteValue {
+        switch sqlite3_column_type(stmt, col) {
+        case SQLITE_INTEGER: .int(int(col))
+        case SQLITE_FLOAT: .double(double(col))
+        case SQLITE_TEXT: .text(text(col))
+        case SQLITE_BLOB: blob(col).map { .blob($0) } ?? .null
+        default: .null
+        }
     }
 }
 
@@ -113,4 +133,9 @@ enum SQLiteValue {
     case text(String)
     case blob(Data)
     case null
+
+    static func int(_ value: Int?) -> SQLiteValue { value.map { .int(Int64($0)) } ?? .null }
+    static func int(_ value: Int64?) -> SQLiteValue { value.map { .int($0) } ?? .null }
+    static func double(_ value: Double?) -> SQLiteValue { value.map { .double($0) } ?? .null }
+    static func text(_ value: String?) -> SQLiteValue { value.map { .text($0) } ?? .null }
 }

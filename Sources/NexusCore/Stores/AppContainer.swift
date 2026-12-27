@@ -101,6 +101,8 @@ public final class AppContainer {
     public let settingsStore: SettingsStore
     public let gate: LiveAccessGate
     public let usage: LocalUsageStore
+    /// Fetches public prices. Has its own folder and no way to the usage data.
+    public let prices: PriceUpdater
     public let local: LocalMonitorStore
     public private(set) var workspace: Workspace
     public private(set) var activity: ActivityLevel = .foreground
@@ -125,12 +127,16 @@ public final class AppContainer {
                 secrets: SecretStore, localProvider: @autoclosure () -> LocalMetricsProvider = SystemMetricsSampler(), clock: NexusClock = SystemClock(),
                 inMemoryHistory: Bool = false, isolated: Bool = false) {
         try? directory.prepare([.simulation])
-        let usageFolder = directory.root.appendingPathComponent("Usage")
+        let usageFolder = directory.root.appendingPathComponent("Usage"), priceFolder = directory.root.appendingPathComponent("Prices")
+        Self.moveDownloadedPrices(from: usageFolder, to: priceFolder)
         // Isolated: the folders of real logs are not even known; only samples inside its own data folder.
         let samples = directory.root.appendingPathComponent("SampleLogs")
-        usage = LocalUsageStore(directory: usageFolder, index: isolated ? UsageIndex(directory: usageFolder, roots: [
-            .claude: samples.appendingPathComponent("claude"), .codex: samples.appendingPathComponent("codex")]) : nil,
-            prices: isolated ? SamplePriceDownload(file: directory.root.appendingPathComponent("SamplePrices.json")) : PublicPriceDownload())
+        let logs = isolated ? LogFolder.standard.map { $0.moved(into: samples) } : LogFolder.standard
+        let usage = LocalUsageStore(directory: usageFolder, index: UsageIndex(directory: usageFolder, prices: priceFolder, folders: logs))
+        self.usage = usage
+        prices = PriceUpdater(directory: priceFolder,
+                              downloader: isolated ? SamplePriceDownload(file: directory.root.appendingPathComponent("SamplePrices.json")) : PublicPriceDownload())
+        prices.changed = { [weak usage] in usage?.reprice() }
         self.isolated = isolated
         self.directory = directory
         self.dispatcher = dispatcher
@@ -155,6 +161,17 @@ public final class AppContainer {
         var postLocal: (@MainActor (EventDraft) -> Void)?
         local = LocalMonitorStore(provider: isolated ? SimulatedLocalMetrics() : localProvider(), history: localHistory, settings: settingsProvider, post: { postLocal?($0) })
         postLocal = { [weak self] draft in self?.workspace.events.post(draft) }
+    }
+
+    /// Until 1.5 the downloaded list lay in the usage folder. The choice whether to update moves along.
+    private static func moveDownloadedPrices(from old: URL, to new: URL) {
+        let fm = FileManager.default
+        for name in [PriceFile.online, PriceFile.updates] {
+            let a = old.appendingPathComponent(name), b = new.appendingPathComponent(name)
+            guard fm.fileExists(atPath: a.path), !fm.fileExists(atPath: b.path) else { continue }
+            try? DataDirectory.ensureDirectory(new)
+            try? fm.moveItem(at: a, to: b)
+        }
     }
 
     public var settings: AppSettings { settingsStore.settings }
@@ -190,7 +207,11 @@ public final class AppContainer {
             day = today
             lastReminderCheck = .distantPast
         }
-        if settings.isEnabled(.aiUsage), now.timeIntervalSince(usage.lastCatchUp) >= (activity == .background ? 900 : 300) { usage.refresh() }
+        if settings.isEnabled(.aiUsage) {
+            // Changes arrive on their own; this only makes sure that none was missed.
+            if usage.enabled, now.timeIntervalSince(usage.lastCatchUp) >= (activity == .background ? 1_800 : 600) { usage.catchUp() }
+            prices.updateIfDue(now)
+        }
         let retention = settings.retention
         await localHistory.flush(now: now)
         await workspace.history.flush(now: now)
@@ -232,10 +253,12 @@ public final class AppContainer {
     }
 
     public func systemWillSleep() {
+        usage.sleep()
         workspace.network.systemWillSleep()
     }
 
     public func systemDidWake() {
+        usage.wake()
         workspace.network.systemDidWake()
     }
 

@@ -22,17 +22,17 @@ struct MenuBarLabel: View {
                 case .networkIssues: Text("NET \(w.network.glance(now: .now).menuBarText)")
                 case .tasks: Text(L("RUN %@", w.research.running.count))
                 case .renewals: Text(L("DUE %@", w.subscriptions.upcoming(days: 7).count))
-                case .aiCost: if let d = aiToday { Text(NXFormat.usd(d.totals.cost)) }
-                case .aiTokens: if let d = aiToday { Text(d.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "–") }
+                case .aiCost: if let d = aiToday { Text(NXFormat.cost(d.totals)) }
+                case .aiTokens: if let d = aiToday { Text(NXFormat.tokens(d.totals.newTokens, atLeast: d.totals.atLeast.new)) }
                 }
             }
         }
         .monospacedDigit()
     }
 
-    /// Today's AI usage, only while the module is on and local collection is allowed.
+    /// Today's AI usage, while the module is on and there is any to show.
     private var aiToday: UsageDashboard? {
-        guard container.settings.isEnabled(.aiUsage), container.usage.enabled else { return nil }
+        guard container.settings.isEnabled(.aiUsage), container.usage.hasStatistics else { return nil }
         return UsageDashboard(container.usage.snapshot, range: .today, now: container.now)
     }
 
@@ -71,7 +71,7 @@ struct MenuBarPanel: View {
                 row(symbol: net.overview.symbol, title: L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? "",
                     detail: net.verdict.title, tone: [.warning, .critical].contains(net.verdict.level.tone) ? net.verdict.level.tone : nil, module: .network)
             }
-            if container.settings.isEnabled(.aiUsage) && container.usage.enabled {
+            if container.settings.isEnabled(.aiUsage) && container.usage.hasStatistics {
                 Divider()
                 AIUsageMenuSection { open(.aiUsage) }
             }
@@ -215,7 +215,7 @@ struct AIUsageMenuSection: View {
     var body: some View {
         let usage = container.usage
         let d = UsageDashboard(usage.snapshot, range: .today, now: container.now)
-        let total = d.totals.cost.doubleValue
+        let total = d.totals.spent.doubleValue
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L("AI usage today")).font(NX.Font.captionMedium).foregroundStyle(NX.textTertiary)
@@ -228,33 +228,30 @@ struct AIUsageMenuSection: View {
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(NX.good)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(NXFormat.usd(d.totals.cost)).font(NX.Font.metricM)
-                Text(L("New %@ · %@ requests", d.totals.newTokens.map { NXFormat.compact(Double($0)) } ?? "—", NXFormat.integer(d.totals.requests)))
-                    .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                Spacer()
-                if let change = NXFormat.change(d.costChange) {
-                    Text(L("vs yesterday %@", change)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                }
+            let new = NXFormat.tokens(d.totals.newTokens, atLeast: d.totals.atLeast.new)
+            ViewThatFits(in: .horizontal) {
+                headline(d, L("New %@ · %@ requests", new, NXFormat.integer(d.totals.requests)))
+                headline(d, L("New %@", new))
             }
-            ForEach(LocalSource.allCases, id: \.self) { s in
-                let cost = d.bySource[s]?.cost ?? 0
+            ForEach(d.sources, id: \.self) { s in
+                let t = d.bySource[s] ?? UsageTotals()
                 HStack(spacing: 8) {
                     Text(s.rawValue).font(NX.Font.callout).frame(width: 92, alignment: .leading)
-                    MeterBar(fraction: total > 0 ? cost.doubleValue / total : 0, color: s.color, height: 5)
-                    Text(NXFormat.usd(cost)).font(NX.Font.callout).fontWeight(.semibold).frame(width: 64, alignment: .trailing)
+                    MeterBar(fraction: total > 0 ? t.spent.doubleValue / total : 0, color: s.color, height: 5)
+                    Text(NXFormat.cost(t)).font(NX.Font.callout).fontWeight(.semibold).lineLimit(1).frame(width: 64, alignment: .trailing)
                 }
                 .monospacedDigit()
             }
+            limits(usage.snapshot)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 VStack(spacing: 5) {
                     ForEach(usage.snapshot.recent.prefix(3)) { r in
                         HStack(spacing: 6) {
                             Text(NXFormat.relative(r.time, now: context.date)).foregroundStyle(NX.textTertiary).frame(width: 62, alignment: .leading)
                             SourceSwatch(source: r.source)
-                            Text(r.model).font(NX.Font.monoSmall).lineLimit(1)
+                            Text(modelName(r.model)).font(NX.Font.monoSmall).lineLimit(1)
                             Spacer(minLength: 4)
-                            Text(r.uncertain ? L("Not counted") : NXFormat.usd(r.cost)).fontWeight(.semibold)
+                            Text(r.uncertain ? L("Not counted") : costText(NXFormat.usd(r.cost), estimated: r.estimated)).fontWeight(.semibold)
                         }
                         .font(NX.Font.caption).monospacedDigit()
                     }
@@ -262,10 +259,43 @@ struct AIUsageMenuSection: View {
             }
             HStack {
                 Button(L("Open AI usage"), action: open).controlSize(.small)
-                Button(L("Catch up now")) { usage.refresh() }.controlSize(.small).disabled(usage.busy)
+                if usage.enabled { Button(L("Catch up now")) { usage.refresh() }.controlSize(.small).disabled(usage.busy) }
                 Spacer()
                 Text(L("Estimate, not a bill")).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
             }
+        }
+    }
+
+    /// Cost first. The number of requests gives way when the line would not fit.
+    private func headline(_ d: UsageDashboard, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(NXFormat.cost(d.totals)).font(NX.Font.metricM).help(NXFormat.estimate(d.totals).map { L("plus %@ estimated", $0) } ?? "")
+            Text(detail).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+            Spacer(minLength: 0)
+            if let change = d.costChangeText {
+                Text(L("vs yesterday %@", change)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// What is left of the official limits, as long as the last statement still describes the present.
+    @ViewBuilder private func limits(_ snapshot: UsageSnapshot) -> some View {
+        let now = Date.now
+        let known = snapshot.limits(now: now).filter { !$0.isStale(now) && $0.leftText(now) != nil }
+        if !known.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(known.prefix(3)) { q in
+                    HStack(spacing: 6) {
+                        SourceSwatch(source: q.source)
+                        Text(q.title).foregroundStyle(NX.textSecondary)
+                        Spacer(minLength: 4)
+                        if let resets = q.resets { Text(L("Starts again %@", NXFormat.relative(resets, now: now))).foregroundStyle(NX.textTertiary) }
+                        Text(q.leftText(now) ?? "").fontWeight(.semibold)
+                    }
+                }
+            }
+            .font(NX.Font.caption).monospacedDigit().lineLimit(1)
         }
     }
 }

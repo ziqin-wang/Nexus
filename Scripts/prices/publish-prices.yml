@@ -1,0 +1,56 @@
+# Not active here: GitHub only runs workflows in .github/workflows. README.md says how to switch it on.
+name: Prices
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the result (off = only show the report)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: prices
+defaults:
+  run:
+    shell: bash # stops at the first error, also inside a pipe
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to push to the branch "prices", nothing else
+    steps:
+      - uses: actions/checkout@v4
+      - name: Last package
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin prices; then git worktree add -B prices ../published FETCH_HEAD
+          else git worktree add --orphan -b prices ../published; fi
+      - name: Test
+        run: python3 -B -m unittest discover -s Scripts/prices
+      - name: Build
+        env:
+          PRICES_KEY: ${{ secrets.PRICES_KEY }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/key.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$PRICES_KEY" > "$key"
+          python3 -B Scripts/prices/build.py --base Sources/NexusCore/Prices.json --last ../published --out "$RUNNER_TEMP/out" --fetch --key "$key" | tee log
+          cat "$RUNNER_TEMP/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        if: github.event_name == 'schedule' || inputs.publish
+        run: |
+          cp "$RUNNER_TEMP"/out/* ../published/
+          cd ../published
+          git add package.json prices.json held.json report.md
+          git commit -m "Prices $(date -u +%F)"
+          git push origin prices
+      # A page that could not be read turns the run red, so somebody looks. The rest is published anyway.
+      - name: Unreadable pages
+        run: |
+          ! grep "^Not read: " log

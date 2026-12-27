@@ -35,50 +35,60 @@ extension UsageTests {
     #expect(try origin("vscode", "codex-tui").1 == nil)
   }
 
-  /// NX21: schema 2 relabels rows stored with the old rule once, keeping live flags and counts, and
-  /// resumes after an incremental update until a full scan has re-read every Codex log.
+  /// NX21: rows stored with the old rule take the right origin from their logs, keeping live flags and
+  /// counts, and an incremental update leaves the job open until a full scan has re-read every Codex log.
   @Test func relabelsStoredCodexOriginsOnce() async throws {
     let root = makeTempDirectory().resolvingSymlinksInPath()
     let dir = makeTempDirectory()
     let a = root.appendingPathComponent("a.jsonl"), b = root.appendingPathComponent("b.jsonl")
-    try Data(session(codexMeta(id: "a"), turn, tokenCount(1, 1), tokenCount(2, 2)).utf8).write(to: a)
-    try Data(session(codexMeta(id: "b"), turn, tokenCount(11, 1)).utf8).write(to: b)
-    let index = UsageIndex(directory: dir, roots: [.codex: root])
-    let first = try await index.scan()
-    #expect(first.coverage[.codex]?.origins[.cli]?.total == 3)
-    // Put the index back into the state 1.3.0 left: schema 1, every session desktop, one row live.
+    let logs = [
+      session(codexMeta(id: "a"), turn, tokenCount(1, 1), tokenCount(2, 2)), session(codexMeta(id: "b"), turn, tokenCount(11, 1)),
+    ]
+    // The state 1.3.0 left: schema 1, every session desktop, one row live, every log read to its end.
     let db = try SQLiteConnection(path: dir.appendingPathComponent("usage.sqlite").path)
-    do {
-      var rows = [(String, Data)]()
-      let read = try db.prepare("SELECT id, data FROM events")
-      while try read.step() { rows.append((read.text(0)!, read.blob(1)!)) }
-      let write = try db.prepare("UPDATE events SET data=? WHERE id=?")
-      for (i, (id, blob)) in rows.enumerated() {
-        var e = try JSONDecoder().decode(UsageEvent.self, from: blob)
-        e.origin = .desktop
-        e.realtime = i == 0
-        try write.bind([.blob(try JSONEncoder().encode(e)), .text(id)]).run()
+    try db.execute(
+      """
+      CREATE TABLE cursors(id TEXT PRIMARY KEY, data BLOB);
+      CREATE TABLE events(id TEXT PRIMARY KEY, data BLOB, size INTEGER, certain INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE codex_states(state TEXT PRIMARY KEY, event TEXT NOT NULL);
+      CREATE TABLE codex_inherited(event TEXT PRIMARY KEY, state TEXT NOT NULL, base TEXT, date REAL NOT NULL);
+      PRAGMA user_version=1;
+      """)
+    var stored = 0
+    for (url, body) in zip([a, b], logs) {
+      try Data(body.utf8).write(to: url)
+      let cursor = try OldIndex.store(body, in: db, columns: 4) { event in
+        event.origin = .desktop
+        event.realtime = stored == 0
+        stored += 1
       }
-      try db.execute("DROP TABLE IF EXISTS meta; PRAGMA user_version=1")
+      var meta = stat()
+      #expect(stat(url.path, &meta) == 0)
+      try db.prepare("INSERT INTO cursors VALUES(?,?)").bind([
+        .text("\(LocalSource.codex.rawValue)/\(meta.st_dev)/\(meta.st_ino)"), .blob(try JSONEncoder().encode(cursor)),
+      ]).run()
     }
-    func marker() throws -> Bool {
-      let s = try db.prepare("SELECT 1 FROM meta WHERE key='relabel_codex'")
+    #expect(stored == 3)
+    /// Rows whose log has not been read again yet.
+    func open() throws -> Bool {
+      let s = try db.prepare("SELECT 1 FROM requests WHERE current=0")
       return try s.step()
     }
+    let index = UsageIndex(directory: dir, roots: [.codex: root])
     // An incremental update migrates, relabels the file it reads, and leaves the job open.
     let partial = try await index.update([a])
     let p = try #require(partial.coverage[.codex])
     #expect(p.origins[.cli]?.total == 2 && p.origins[.desktop]?.total == 1 && p.live == 1)
-    #expect(try marker())
+    #expect(try open())
     // The next full scan re-reads the rest and closes it.
     let full = try await index.scan()
     let c = try #require(full.coverage[.codex])
     #expect(c.origins[.cli]?.total == 3 && c.origins[.desktop] == nil && c.live == 1)
     #expect(full.buckets.map(\.tokens).reduce(0, +) == 45 && full.buckets.map(\.priced).reduce(0, +) == 3)
-    #expect(try !marker())
+    #expect(try !open())
     do {
       let version = try db.prepare("PRAGMA user_version")
-      #expect(try version.step() && version.int(0) == 2)
+      #expect(try version.step() && version.int(0) == 3)
     }
     let again = try await UsageIndex(directory: dir, roots: [.codex: root]).scan()
     #expect(again.bytesRead == 0 && again.coverage[.codex]?.origins[.cli]?.total == 3 && again.coverage[.codex]?.live == 1)
