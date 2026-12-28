@@ -47,11 +47,9 @@ enum NX {
     /// Text on a filled accent shape.
     static let onAccent = Color.dynamic(light: 0xFFFFFF, dark: 0x15161C)
 
-    // MARK: Data (every quantity without an identity or status of its own: meters, rings, bars, lines)
+    // MARK: Data (a quantity that is neither a measure, a model nor anything else with a colour of its own)
     /// One hue next to the brand's, so a chart never reads as a stray white or black line.
     static let data = Color.dynamic(light: 0x5B6EE1, dark: 0x7D8FF2)
-    /// The second line where two share a chart (read and write, processor and memory).
-    static let dataSecond = Color.dynamic(light: 0x00B894, dark: 0x00A888)
     /// The same quantity when it is expected rather than measured.
     static let dataSoft = Color.dynamic(light: 0xC6CDF6, dark: 0x3F4879)
 
@@ -79,6 +77,63 @@ enum NX {
     ]
 
     static func series(_ i: Int) -> Color { series[((i % series.count) + series.count) % series.count] }
+
+    // MARK: Measures (each has one colour on every page; amber and red take over when a value needs attention)
+    static let cpu = series[0], memory = series[2], disk = series[4], battery = series[5]
+    /// Redder than the violet of the series, which is hard to tell from `data` beside it.
+    static let gpu = Color.dynamic(light: 0x9922B1, dark: 0xE3A0F8)
+    /// Bytes that came in and went out, as on the network page.
+    static let download = series[0], upload = series[1]
+    /// The other line where two of the same measure share a chart, a step away from the first: pressure
+    /// beside memory, writing beside reading.
+    static let memorySecond = memoryParts[0]
+    static let diskSecond = Color.dynamic(light: 0xA8356F, dark: 0xF7B4D2)
+    /// What memory is used for: steps of its colour, the part that matters most the strongest.
+    static let memoryParts: [Color] = [
+        .dynamic(light: 0x007A63, dark: 0x7FE0CB), .dynamic(light: 0x00B894, dark: 0x1FB598), .dynamic(light: 0x6CD6BF, dark: 0x14806B), .dynamic(light: 0xB4E9DD, dark: 0x0F5548),
+    ]
+    /// Kinds of tokens: cool hues side by side, none of them a model's.
+    static let tokenInput = data, tokenWrite = Color.dynamic(light: 0x2FA9D4, dark: 0x5DBCC5), tokenOutput = Color.dynamic(light: 0xA366DE, dark: 0xDCA2FF)
+
+    // MARK: Models (every one keeps its own colour; the makers have a family of colours each, see `ModelHue`)
+    /// The first of a family is the colour of the maker's tool. The last is a deep step on white and a
+    /// pale one on black, where five clear ones could not be told apart otherwise.
+    private static let models: [ModelHue.Family: [Color]] = [
+        .anthropic: [
+            .dynamic(light: 0xF47230, dark: 0xE76624), .dynamic(light: 0xD13170, dark: 0xCF3577), .dynamic(light: 0xE5AB07, dark: 0xD9AC25),
+            .dynamic(light: 0xF789B2, dark: 0xEC93B4), .dynamic(light: 0x8F4113, dark: 0xFDD1AC),
+        ],
+        .openai: [
+            .dynamic(light: 0x257DE0, dark: 0x338CED), .dynamic(light: 0x07B89B, dark: 0x36C0A9), .dynamic(light: 0x662AC6, dark: 0x7549DD),
+            .dynamic(light: 0xA79BFE, dark: 0xBDA0F9), .dynamic(light: 0x105290, dark: 0xB1E4F9),
+        ],
+        .google: [.dynamic(light: 0x008A17, dark: 0x0AAC23), .dynamic(light: 0xA6CF5C, dark: 0xA9D750), .dynamic(light: 0x195A3F, dark: 0x2D7253)],
+        .other: [.dynamic(light: 0x974BB3, dark: 0xC45AC9), .dynamic(light: 0xD7B5E9, dark: 0xDFB8E1), .dynamic(light: 0x6E3367, dark: 0x8F4280)],
+    ]
+    /// Grey for a name that was not recognized.
+    static func model(_ hue: ModelHue?) -> Color {
+        guard let hue, let family = models[hue.family], family.indices.contains(hue.place) else { return unknown }
+        return family[hue.place]
+    }
+    /// How much of its colour a cost keeps when its price is estimated.
+    static let estimated = 0.6
+    /// Everything too small to be named, together.
+    static let others = unknown.opacity(0.45)
+
+    // MARK: Modules (the colour of a module's sign, wherever the sign stands; never of a quantity)
+    static func module(_ m: AppModule) -> Color {
+        switch m {
+        case .dashboard: accent
+        case .research: tint(.violet)
+        case .subscriptions: tint(.magenta)
+        case .aiUsage: tint(.orange)
+        case .localMonitor: tint(.blue)
+        case .servers: tint(.aqua)
+        case .network: tint(.green)
+        case .notifications: tint(.yellow)
+        case .ssh, .settings: tint(.graphite)
+        }
+    }
 
     static func tint(_ t: NodeTint) -> Color {
         switch t {
@@ -170,9 +225,9 @@ enum Tone: Equatable {
         }
     }
 
-    /// Colour of a load meter: the data hue until the value deserves attention.
-    static func load(_ fraction: Double?, warn: Double = 0.8, crit: Double = 0.95) -> Color {
-        guard let f = fraction, f >= warn else { return NX.data }
+    /// Colour of a load meter: that of the measure until the value deserves attention.
+    static func load(_ fraction: Double?, _ calm: Color = NX.data, warn: Double = 0.8, crit: Double = 0.95) -> Color {
+        guard let f = fraction, f >= warn else { return calm }
         return f >= crit ? NX.critical : NX.warning
     }
 }

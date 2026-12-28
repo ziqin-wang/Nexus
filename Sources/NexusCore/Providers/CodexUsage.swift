@@ -245,42 +245,4 @@ enum CodexUsageProvider {
     if !rest.isEmpty { lineage.gap = rest }
     return last
   }
-
-  // MARK: Limits
-
-  /// The limits a usage event carries. They describe the whole account, not this request.
-  static func quotas(_ root: Fields, cursor: Cursor) -> [QuotaReading] {
-    guard root["type"] as? String == "event_msg", let p = root["payload"] as? Fields, p["type"] as? String == "token_count",
-      let limits = p["rate_limits"] as? Fields, let date = try? timestamp(root), !isCopied(date, cursor)
-    else { return [] }
-    let id = limits["limit_id"] as? String
-    let pool = id == nil || id == "codex" ? "" : launchLabel(id) ?? "other"
-    let name = (limits["limit_name"] as? String).flatMap { $0.isEmpty || $0.count > 60 ? nil : $0 }
-    let plan = launchLabel(limits["plan_type"])
-    var result = [QuotaReading]()
-    for (slot, key) in ["primary", "secondary"].enumerated() {
-      guard let o = limits[key] as? Fields, let used = number(o["used_percent"]), (0...1_000).contains(used) else { continue }
-      var resets = number(o["resets_at"]).map { Date(timeIntervalSince1970: $0) }
-      if resets == nil, let left = number(o["resets_in_seconds"]) { resets = date.addingTimeInterval(left) }
-      // Far outside of any window: a unit that is not understood.
-      if let r = resets, abs(r.timeIntervalSince(date)) > 400 * 86_400 { resets = nil }
-      let window = number(o["window_minutes"]).flatMap { (1...600_000).contains($0) ? Int($0) : nil }
-      result.append(
-        QuotaReading(
-          source: .codex, pool: pool, name: name, window: window ?? -(slot + 1), value: used, resets: resets, plan: plan, date: date))
-    }
-    if let credits = limits["credits"] as? Fields, credits["has_credits"] as? Bool == true {
-      let balance = number(credits["balance"]) ?? (credits["balance"] as? String).flatMap { Double($0) }
-      if let balance, balance.isFinite, balance >= 0, credits["unlimited"] as? Bool != true {
-        result.append(
-          QuotaReading(source: .codex, pool: "credits", name: nil, window: 0, value: balance, resets: nil, plan: plan, date: date))
-      }
-    }
-    return result
-  }
-
-  private static func number(_ value: Any?) -> Double? {
-    guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-    return n.doubleValue
-  }
 }

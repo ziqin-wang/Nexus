@@ -44,7 +44,7 @@ struct Sidebar: View {
         return Button { router.module = module } label: {
             HStack(spacing: 8) {
                 Image(systemName: module.symbol).font(.system(size: 13)).frame(width: 20)
-                    .foregroundStyle(selected ? NX.accent : NX.textSecondary)
+                    .foregroundStyle(NX.module(module))
                 Text(module.title).font(NX.Font.body).fontWeight(selected ? .medium : .regular).foregroundStyle(selected ? NX.accent : NX.textPrimary)
                 Spacer(minLength: 4)
                 if let badge = badge(for: module) { badge.font(NX.Font.caption).foregroundStyle(NX.textTertiary) }

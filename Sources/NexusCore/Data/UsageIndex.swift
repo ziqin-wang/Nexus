@@ -177,15 +177,15 @@ public actor UsageIndex {
       try summary!.refresh(ledger.touched, ledger, book)
     }
     summary!.advance(to: now)
-    if whole || ledger.quotasChanged { snapshot.quotas = try ledger.usageQuotas() }
     let counts = try ledger.fileCounts()
-    let changed = whole || !ledger.touched.isEmpty || ledger.quotasChanged
+    let changed = whole || !ledger.touched.isEmpty
       || counts.contains { snapshot.coverage[$0.key]?.files != $0.value.files || snapshot.coverage[$0.key]?.errors != $0.value.errors }
     guard changed, let summary else { return }
 
     snapshot.revision += 1
     snapshot.buckets = summary.days.values.flatMap(\.buckets.values).sorted { $0.day < $1.day }
     snapshot.hourly = summary.hours.values.flatMap(\.buckets.values).sorted { $0.day < $1.day }
+    snapshot.hues = ModelHue.assign(snapshot.buckets)
     var coverage = [LocalSource: SourceCoverage](), models = [Int64: Int]()
     for part in summary.days.values {
       for (source, c) in part.coverage { coverage[source, default: SourceCoverage()].add(c) }
@@ -295,21 +295,18 @@ enum LogReader {
     let source = file.folder.source
     guard LineFilter.matters(bytes, source) else { return }
     try autoreleasepool {
-      var readings = [UsageReading](), limits = [QuotaReading]()
+      var readings = [UsageReading]()
       let before = (cursor.thread, cursor.ancestors.count)
       do {
         let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes.baseAddress!), count: bytes.count, deallocator: .none)
         guard let root = try JSONSerialization.jsonObject(with: data) as? Fields else { throw UsageFailure.malformed }
         switch source {
         case .claude, .cowork: readings = try ClaudeCodeUsageProvider.readings(root, source: source)
-        case .codex:
-          limits = CodexUsageProvider.quotas(root, cursor: cursor)
-          readings = try CodexUsageProvider.reading(root, cursor: &cursor).map { [$0] } ?? []
+        case .codex: readings = try CodexUsageProvider.reading(root, cursor: &cursor).map { [$0] } ?? []
         case .gemini: readings = try GeminiUsageProvider.readings(root, cursor: &cursor)
         case .antigravity: readings = try AntigravityUsageProvider.reading(root, conversation: file.conversation).map { [$0] } ?? []
         }
       } catch { cursor.errors += 1 }
-      for limit in limits { ledger.file(limit) }
       if source == .codex, cursor.thread != before.0 || cursor.ancestors.count != before.1 {
         for thread in [cursor.thread].compactMap({ $0 }) + cursor.ancestors { try ledger.file(thread) }
       }

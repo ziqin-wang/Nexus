@@ -97,7 +97,8 @@ struct DashSection<Content: View>: View {
         VStack(alignment: .leading, spacing: NX.Space.m) {
             HStack(alignment: .firstTextBaseline, spacing: NX.Space.s) {
                 Button { router.open(module) } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: module.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(NX.module(module)).accessibilityHidden(true)
                         Text(title).font(NX.Font.sectionTitle)
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(NX.textTertiary)
                     }
@@ -152,12 +153,12 @@ struct ReadingStrip: View {
             Cell(id: title, module: .localMonitor, value: fraction.map { NXFormat.percent($0) } ?? "—", fraction: fraction ?? 0, color: color, detail: detail ?? reason?.title, help: reason?.explanation ?? "")
         }
         var cells = [
-            cell(L("CPU of This Mac"), cpu, snap.map { L("%@ cores", $0.system.logicalCores) }, Tone.load(cpu, warn: 0.85), snap?.cpu.unavailableReason),
-            cell(L("Memory"), memory?.usedFraction, memory.map { L("Pressure: %@", $0.pressure.title) }, Tone.load(memory?.usedFraction, warn: 0.9), snap?.memory.unavailableReason),
-            cell(L("Disk"), disk?.usedFraction, disk.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) }, Tone.load(disk?.usedFraction, warn: 0.85), snap?.disk.unavailableReason),
+            cell(L("CPU of This Mac"), cpu, snap.map { L("%@ cores", $0.system.logicalCores) }, Tone.load(cpu, NX.cpu, warn: 0.85), snap?.cpu.unavailableReason),
+            cell(L("Memory"), memory?.usedFraction, memory.map { L("Pressure: %@", $0.pressure.title) }, Tone.load(memory?.usedFraction, NX.memory, warn: 0.9), snap?.memory.unavailableReason),
+            cell(L("Disk"), disk?.usedFraction, disk.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) }, Tone.load(disk?.usedFraction, NX.disk, warn: 0.85), snap?.disk.unavailableReason),
         ]
         // A Mac without a battery has nothing to say about it.
-        if let b = snap?.battery.value { cells.append(cell(L("Battery"), b.level, b.state.title, b.state == .discharging && b.level < 0.2 ? NX.critical : NX.data, nil)) }
+        if let b = snap?.battery.value { cells.append(cell(L("Battery"), b.level, b.state.title, b.state == .discharging && b.level < 0.2 ? NX.critical : NX.battery, nil)) }
         return cells
     }
 
@@ -168,7 +169,7 @@ struct ReadingStrip: View {
             let cpu = snap.cpu.value?.total
             cells.append(
                 Cell(
-                    id: L("CPU of This Mac"), module: .localMonitor, value: cpu.map { NXFormat.percent($0) } ?? "—", fraction: cpu ?? 0, color: Tone.load(cpu, warn: 0.85),
+                    id: L("CPU of This Mac"), module: .localMonitor, value: cpu.map { NXFormat.percent($0) } ?? "—", fraction: cpu ?? 0, color: Tone.load(cpu, NX.cpu, warn: 0.85),
                     detail: snap.memory.value.map { L("Memory %@", NXFormat.percent($0.usedFraction)) }))
         }
         if s.isEnabled(.servers), !servers.servers.isEmpty {
@@ -180,7 +181,7 @@ struct ReadingStrip: View {
             if servers.servers.contains(where: { !(servers.runtime[$0.id]?.latest?.gpus.isEmpty ?? true) }) {
                 cells.append(
                     Cell(
-                        id: L("GPUs"), module: .servers, value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", fraction: gpu.total > 0 ? Double(gpu.busy) / Double(gpu.total) : 0,
+                        id: L("GPUs"), module: .servers, value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", fraction: gpu.total > 0 ? Double(gpu.busy) / Double(gpu.total) : 0, color: NX.gpu,
                         detail: gpu.total > 0 ? L("busy · %@ idle", gpu.idle) : L("none reporting")))
             }
         }
@@ -306,8 +307,8 @@ struct FleetRow: View {
     @ViewBuilder private var load: some View {
         let snap = runtime.latest, online = runtime.state.isOnline
         if showsLoad {
-            meter(L("CPU"), online ? snap?.cpuUsage : nil)
-            meter(L("Memory"), online ? snap?.memoryFraction : nil)
+            meter(L("CPU"), online ? snap?.cpuUsage : nil, NX.cpu)
+            meter(L("Memory"), online ? snap?.memoryFraction : nil, NX.memory)
         }
         HStack(spacing: showsLoad ? 2 : 3) {
             if let gpus = snap?.gpus, online, !gpus.isEmpty {
@@ -321,7 +322,7 @@ struct FleetRow: View {
         .frame(width: showsLoad ? 78 : 150, alignment: .leading)
     }
 
-    private func meter(_ label: String, _ v: Double?) -> some View {
+    private func meter(_ label: String, _ v: Double?, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(label).foregroundStyle(NX.textTertiary)
@@ -329,7 +330,7 @@ struct FleetRow: View {
                 Text(v.map { NXFormat.percent($0) } ?? "—").monospacedDigit()
             }
             .font(NX.Font.caption)
-            MeterBar(fraction: v, color: Tone.load(v, warn: 0.9), height: 4)
+            MeterBar(fraction: v, color: Tone.load(v, color, warn: 0.9), height: 4)
         }
         .frame(maxWidth: narrow ? .infinity : 72)
     }
@@ -344,9 +345,9 @@ struct GPUCell: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                Rectangle().fill(utilization == nil ? NX.track : NX.data.opacity(0.16))
+                Rectangle().fill(utilization == nil ? NX.track : NX.gpu.opacity(0.16))
                 if let u = utilization {
-                    Rectangle().fill(NX.data).frame(height: max(2, geo.size.height * min(1, u / 100)))
+                    Rectangle().fill(NX.gpu).frame(height: max(2, geo.size.height * min(1, u / 100)))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -482,15 +483,15 @@ struct AIUsageSection: View {
         if container.usage.hasStatistics { automatic(container.usage) } else { manual }
     }
 
-    /// Local statistics: what today would have cost through the API, and the last 14 days by tool.
+    /// Local statistics: what today would have cost through the API, and the last 14 days by model.
     private func automatic(_ usage: LocalUsageStore) -> some View {
         let today = UsageDashboard(usage.snapshot, range: .today, now: container.now)
         let month = UsageDashboard(usage.snapshot, range: .days30, now: container.now)
         let from = month.slots.suffix(14).first ?? month.first
-        let points = month.points(.cost).filter { $0.start >= from }
-        let tools = month.sources.filter { s in points.contains { $0.source == s && $0.value > 0 } }
+        let points = month.points(.cost).filter { $0.start >= from }, mixed = points.mixed
+        let models = month.parts.filter { m in points.contains { $0.part == m.id && $0.value > 0 } }
         let latest = usage.snapshot.coverage.values.compactMap(\.last).max()
-        let color: (LocalSource) -> Color = { tools.count > 1 ? $0.color : NX.data }
+        let color: (UsagePart) -> Color = { usage.snapshot.color($0.model) }
         let day = pointed.flatMap { at in month.slots.last { $0 <= at } }
         return DashSection(title: L("AI usage"), module: .aiUsage, detail: latest.map { L("Latest event %@", NXFormat.relative($0, now: container.now)) }) {
             VStack(alignment: .leading, spacing: 2) {
@@ -510,31 +511,31 @@ struct AIUsageSection: View {
             }
             Chart(points) { p in
                 BarMark(x: .value("Day", p.start, unit: .day), y: .value("Cost", p.value), width: .ratio(0.5))
-                    .foregroundStyle(by: .value("Tool", p.source.rawValue))
-                    .opacity((day == nil || day == p.start ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
+                    .foregroundStyle(by: .value("Model", p.part))
+                    .opacity((day == nil || day == p.start ? 1 : 0.4) * (p.estimated && mixed ? NX.estimated : 1))
                     .cornerRadius(3)
             }
-            .chartForegroundStyleScale(domain: month.sources.map(\.rawValue), range: month.sources.map(color))
+            .chartForegroundStyleScale(domain: month.parts.isEmpty ? [""] : month.parts.map(\.id), range: month.parts.isEmpty ? [NX.others] : month.parts.map(color))
             .chartXAxis { dayNames }
             .chartYAxis(.hidden)
             .chartLegend(.hidden)
-            .chartPointer($pointed, mark: day.map { slotMiddle($0, .day) }, gap: 20) { month.tip(at: day ?? month.now, .cost, tools: tools, width: 170, color: color) }
+            .chartPointer($pointed, mark: day.map { slotMiddle($0, .day) }, gap: 20) { month.tip(at: day ?? month.now, .cost, width: 200, color: color) }
             .frame(height: 96)
             .accessibilityLabel(L("Cost per day, last 14 days"))
-            // One tool alone needs no key: its sum stands above.
-            if tools.count > 1 {
-                FlowLayout(spacing: 14) {
-                    ForEach(tools, id: \.self) { s in
-                        HStack(spacing: 5) {
-                            SourceSwatch(source: s)
-                            Text(s.rawValue).foregroundStyle(NX.textSecondary)
-                            Text(NXFormat.cost(today.bySource[s] ?? UsageTotals())).fontWeight(.medium)
-                        }
-                        .fixedSize()
+            // Whose colours these are, with today's cost where a model was used today.
+            FlowLayout(spacing: 14) {
+                ForEach(models) { m in
+                    let cost = m.model.map(today.totals(of:)) ?? UsageTotals()
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 2).fill(color(m)).frame(width: 8, height: 8)
+                        Text(m.name).foregroundStyle(NX.textSecondary)
+                        if cost.requests > 0 { Text(NXFormat.cost(cost)).fontWeight(.medium) }
                     }
+                    .fixedSize()
                 }
-                .font(NX.Font.caption).monospacedDigit()
+                if mixed { Text(L("Faded: estimated")).foregroundStyle(NX.textTertiary).fixedSize() }
             }
+            .font(NX.Font.caption).monospacedDigit()
         }
     }
 
@@ -561,7 +562,7 @@ struct AIUsageSection: View {
         let store = container.workspace.ai
         let daily = AIUsageMath.daily(store.records, days: 14, now: container.now)
         let tools = Array(Set(daily.map(\.tool))).sorted()
-        let colors = Dictionary(uniqueKeysWithValues: tools.enumerated().map { ($1, tools.count > 1 ? NX.series($0) : NX.data) })
+        let colors = Dictionary(uniqueKeysWithValues: tools.enumerated().map { ($1, NX.series($0)) })
         let today = daily.filter { Calendar.current.isDateInToday($0.day) }
         let shown = pointed.map { at in daily.filter { Calendar.current.isDate($0.day, inSameDayAs: at) } } ?? []
         let midnight = Calendar.current.startOfDay(for: container.now)
@@ -587,12 +588,10 @@ struct AIUsageSection: View {
                 .chartYAxis(.hidden)
                 .chartLegend(.hidden)
                 .chartPointer($pointed, mark: shown.first.map { slotMiddle($0.day, .day) }, gap: 20) {
-                    ChartTip(title: shown.first.map { NXFormat.longDay($0.day) } ?? "", rows: shown.map { ($0.tool, NXFormat.compact(Double($0.tokens)), tools.count > 1 ? colors[$0.tool] : nil) }, width: 150)
+                    ChartTip(title: shown.first.map { NXFormat.longDay($0.day) } ?? "", rows: shown.map { ($0.tool, NXFormat.compact(Double($0.tokens)), colors[$0.tool]) }, width: 150)
                 }
                 .frame(height: 96)
-                if tools.count > 1 {
-                    FlowLayout(spacing: 14) { ForEach(tools, id: \.self) { LegendSwatch(color: colors[$0] ?? NX.data, label: $0).fixedSize() } }
-                }
+                FlowLayout(spacing: 14) { ForEach(tools, id: \.self) { LegendSwatch(color: colors[$0] ?? NX.data, label: $0).fixedSize() } }
             }
         }
     }

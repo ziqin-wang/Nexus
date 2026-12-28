@@ -1,8 +1,7 @@
 import Foundation
 
-/// The usage database: one row per request with its counts, time and model, how Codex threads relate,
-/// where reading of each log stopped, and what providers said about limits. Never any text, and never a
-/// path or id as the tools wrote it.
+/// The usage database: one row per request with its counts, time and model, how Codex threads relate, and
+/// where reading of each log stopped. Never any text, and never a path or id as the tools wrote it.
 ///
 /// A row is a fact and stays. Whether it counts is a verdict, drawn from the facts alone (`settle`), so
 /// it can change when another log explains it, and does not depend on the order logs are read in.
@@ -36,9 +35,6 @@ final class UsageLedger {
       id TEXT PRIMARY KEY, source TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL,
       errors INTEGER NOT NULL, data BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS files_name ON files(name);
-    CREATE TABLE IF NOT EXISTS quotas(
-      key TEXT PRIMARY KEY, source TEXT NOT NULL, pool TEXT NOT NULL, name TEXT, span INTEGER NOT NULL,
-      value REAL NOT NULL, resets REAL, plan TEXT, since REAL NOT NULL, until REAL NOT NULL);
     """
 
   struct Model: Sendable {
@@ -57,8 +53,6 @@ final class UsageLedger {
   private(set) var touched = Set<Int>()
   /// The rows were converted from an older version, or everything has to be summed up again.
   private(set) var renewed = false
-  private var quotas = [String: (QuotaReading, since: Date, until: Date)]()
-  private(set) var quotasChanged = false
 
   convenience init(_ url: URL) throws { try self.init(path: url.path) }
   init(path: String) throws {
@@ -68,7 +62,17 @@ final class UsageLedger {
     let version = try number("PRAGMA user_version")
     guard version <= Self.version else { throw UsageFailure.source }  // written by a newer app: hands off
     if version < Self.version { try migrate(path) }
+    try forgetLimits()
     try loadModels()
+  }
+
+  /// 1.6 and 1.7 also kept what a provider said about the limits of a plan. Those rows go; the table stays,
+  /// empty, because these versions look for it if one of them is ever put back.
+  private func forgetLimits() throws {
+    guard try number("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='quotas'") > 0,
+      try number("SELECT EXISTS(SELECT 1 FROM quotas)") > 0
+    else { return }
+    try db.execute("DELETE FROM quotas")
   }
 
   private func statement(_ sql: String) throws -> SQLiteStatement {
@@ -103,7 +107,6 @@ final class UsageLedger {
   func begin() throws { try db.execute("BEGIN IMMEDIATE") }
   func commit() throws {
     try settle()
-    try saveQuotas()
     try db.execute("COMMIT")
   }
   func rollback() {
@@ -111,7 +114,7 @@ final class UsageLedger {
     // What was looked up in the lost batch may not exist.
     (modelNumbers, threads, models) = ([:], [:], [:])
     try? loadModels()
-    (pending, relinked, quotas, used, watched) = ([], [], [:], [:], nil)
+    (pending, relinked, used, watched) = ([], [], [:], nil)
   }
 
   /// Every log is read again from its start. Rows keep standing until their line confirms them, and those
@@ -153,19 +156,13 @@ final class UsageLedger {
         .blob(try JSONEncoder().encode(cursor)),
       ])
   }
-  /// After a complete pass: logs that no longer exist, and limits too old to tell anything.
-  func tidy(gone: [String], now: Date = .now) throws {
-    let old = now.addingTimeInterval(-Self.quotaMemory).timeIntervalSince1970
-    let expired = try first("SELECT 1 FROM quotas WHERE until<? LIMIT 1", [.double(old)]) { _ in true } == true
-    guard !gone.isEmpty || expired else { return }
+  /// After a complete pass: logs that no longer exist.
+  func tidy(gone: [String]) throws {
+    guard !gone.isEmpty else { return }
     try db.transaction {
       for id in gone { try run("DELETE FROM files WHERE id=?", [.text(id)]) }
-      if expired { try run("DELETE FROM quotas WHERE until<?", [.double(old)]) }
     }
-    if expired { quotasChanged = true }
   }
-  /// How long reported limits are kept.
-  static let quotaMemory: TimeInterval = 90 * 86_400
   func fileCounts() throws -> [LocalSource: (files: Int, errors: Int)] {
     var out = [LocalSource: (files: Int, errors: Int)]()
     try rows("SELECT source, count(*), sum(errors) FROM files GROUP BY source") { s in
@@ -584,51 +581,6 @@ final class UsageLedger {
     return Row(model: number, event: e, verdict: verdict)
   }
 
-  // MARK: Limits
-
-  func file(_ q: QuotaReading) {
-    guard q.date.timeIntervalSinceNow > -Self.quotaMemory else { return }
-    if let old = quotas[q.key] {
-      quotas[q.key] = (q.date > old.until ? q : old.0, min(old.since, q.date), max(old.until, q.date))
-    } else {
-      quotas[q.key] = (q, q.date, q.date)
-    }
-  }
-  private func saveQuotas() throws {
-    for (key, (q, since, until)) in quotas {
-      try run(
-        """
-        INSERT INTO quotas VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
-          resets=CASE WHEN excluded.until>until THEN excluded.resets ELSE resets END, name=COALESCE(excluded.name,name),
-          since=MIN(since,excluded.since), until=MAX(until,excluded.until)
-        """,
-        [
-          .text(key), .text(q.source.rawValue), .text(q.pool), .text(q.name), .int(Int64(q.window)), .double(q.value),
-          .double(q.resets?.timeIntervalSince1970), .text(q.plan), .double(since.timeIntervalSince1970), .double(until.timeIntervalSince1970),
-        ])
-    }
-    if !quotas.isEmpty { quotasChanged = true }
-    quotas = [:]
-  }
-  func usageQuotas() throws -> [UsageQuota] {
-    typealias Item = (source: String, pool: String, name: String?, window: Int64, span: QuotaSpan)
-    let all: [Item] = try rows("SELECT source,pool,name,span,value,resets,plan,since,until FROM quotas ORDER BY until") { s in
-      (
-        s.text(0) ?? "", s.text(1) ?? "", s.text(2), s.int(3),
-        QuotaSpan(
-          since: Date(timeIntervalSince1970: s.double(7)), until: Date(timeIntervalSince1970: s.double(8)), value: s.double(4),
-          resets: s.isNull(5) ? nil : Date(timeIntervalSince1970: s.double(5)), plan: s.text(6))
-      )
-    }
-    return Dictionary(grouping: all) { "\($0.source)|\($0.pool)|\($0.window)" }.values.compactMap { items in
-      guard let last = items.last, let source = LocalSource(rawValue: last.source) else { return nil }
-      return UsageQuota(
-        source: source, pool: last.pool, name: items.last { $0.name != nil }?.name, window: last.window > 0 ? Int(last.window) : nil,
-        history: items.map(\.span))
-    }
-    .sorted { ($0.source.rawValue, $0.isCredits ? 1 : 0, $0.pool, $0.window ?? 0) < ($1.source.rawValue, $1.isCredits ? 1 : 0, $1.pool, $1.window ?? 0) }
-  }
-
   // MARK: Damage
 
   /// Takes over what can still be read of a damaged database, oldest rows first: those are the ones
@@ -637,7 +589,7 @@ final class UsageLedger {
     guard let old = try? SQLiteConnection(path: damaged.path),
       let version = try? old.prepare("PRAGMA user_version"), (try? version.step()) == true, version.int(0) == Self.version
     else { return }
-    for table in ["models", "threads", "requests", "quotas"] {
+    for table in ["models", "threads", "requests"] {
       try? db.transaction {
         let from = try old.prepare("SELECT * FROM \(table) ORDER BY rowid"), columns = from.columnCount
         let put = try db.prepare("INSERT OR IGNORE INTO \(table) VALUES(\(Array(repeating: "?", count: Int(columns)).joined(separator: ",")))")

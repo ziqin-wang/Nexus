@@ -162,7 +162,7 @@ struct ManualUsageView: View {
             QuietTable(
                 rows,
                 columns: [
-                    .name(L("Tool"), order: \.tool) { r in swatch(NX.series(tools.firstIndex(of: r.tool) ?? 0)) + Text(r.tool) },
+                    .name(L("Tool"), order: \.tool) { r in swatch(color(r.tool, tools)) + Text(r.tool) },
                     .figure(L("Tokens"), order: { Double($0.tokens) }) { Text(NXFormat.compact(Double($0.tokens))) },
                     .figure(L("Requests"), order: { Double($0.requests) }) { Text(NXFormat.integer($0.requests)) },
                     .figure(L("Active time"), width: 96, order: \.minutes) { Text(NXFormat.duration($0.minutes * 60)) },
@@ -224,7 +224,7 @@ struct ManualUsageView: View {
         }
     }
 
-    private func color(_ tool: String, _ tools: [String]) -> Color { tools.count > 1 ? NX.series(tools.firstIndex(of: tool) ?? 0) : NX.data }
+    private func color(_ tool: String, _ tools: [String]) -> Color { NX.series(tools.firstIndex(of: tool) ?? 0) }
 
     private func value(_ u: DailyUsage) -> Double {
         switch metric {

@@ -14,11 +14,10 @@ extension UsageDetail {
 
 /// The columns every list of calls is made of.
 @MainActor enum CallColumn {
-  /// With a colour for the tool where there are several.
-  static func model(marked: Bool) -> QuietColumn<UsageDetail> {
+  static func model(_ data: UsageSnapshot) -> QuietColumn<UsageDetail> {
     .name(L("Model"), order: { $0.model }, help: { $0.model }) { r in
-      let label = Text(modelName(r.model)).font(NX.Font.mono) + Text("  " + r.source.rawValue).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-      return marked ? swatch(r.source.color) + label : label
+      swatch(data.color(r.model)) + Text(modelName(r.model)).font(NX.Font.mono)
+        + Text("  " + r.source.rawValue).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
     }
   }
   static var new: QuietColumn<UsageDetail> { count(L("New tokens"), \.newTokens) }
@@ -68,7 +67,7 @@ struct UsageCalls: View {
         // A narrow window shows the kinds of tokens as one sum, so that the cost stays in sight.
         QuietTable(
           rows,
-          columns: [time, CallColumn.model(marked: tools.count > 1)] + (width >= 760 ? CallColumn.kinds : [CallColumn.new]) + [CallColumn.cacheRead, CallColumn.cost],
+          columns: [time, CallColumn.model(store.snapshot)] + (width >= 760 ? CallColumn.kinds : [CallColumn.new]) + [CallColumn.cacheRead, CallColumn.cost],
           sortedBy: L("Time"))
       }
     }

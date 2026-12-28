@@ -32,10 +32,6 @@ struct AIUsageHelpView: View {
                         L("Usage keeps the price that applied at its time. The Prices tab can value everything at today's prices instead."),
                         L("Click any model in the Prices tab to enter your own price; it always wins."),
                     ])
-                    section(L("Official Limits"), symbol: "gauge.with.dots.needle.33percent", [
-                        L("Some tools write down what the provider says about your limits. The overview shows the last statement, its age and when the limit starts again. It includes your other devices."),
-                        L("Cost, what you really pay and limits are three different things. NEXUS never turns one into another."),
-                    ])
                     section(L("Adding a record"), symbol: "square.and.pencil", [
                         L("Tool: the product name exactly as you want it grouped, for example the assistant or code model you use."),
                         L("Date: the day the usage happened. One record per tool per day keeps the charts readable."),

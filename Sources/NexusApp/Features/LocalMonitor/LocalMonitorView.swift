@@ -71,7 +71,7 @@ struct LocalMonitorView: View {
         ) {
             TrendStats(stats: SeriesStatistics(points), style: .percent)
         } content: {
-            TimeSeriesChart(series: [ChartSeries(id: "cpu", name: L("CPU"), color: NX.data, points: points)], style: .percent, yDomain: 0...100, xDomain: xDomain, height: Self.chartHeight)
+            TimeSeriesChart(series: [ChartSeries(id: "cpu", name: L("CPU"), color: NX.cpu, points: points)], style: .percent, yDomain: 0...100, xDomain: xDomain, height: Self.chartHeight)
             if let cores = now?.perCore, !cores.isEmpty {
                 HStack(alignment: .bottom, spacing: NX.Space.m) {
                     Text(L("%@ cores", s.logicalCores)).font(NX.Font.caption).foregroundStyle(NX.textSecondary).fixedSize().help(kinds.joined(separator: " · "))
@@ -79,8 +79,8 @@ struct LocalMonitorView: View {
                         ForEach(Array(cores.enumerated()), id: \.offset) { i, v in
                             GeometryReader { geo in
                                 ZStack(alignment: .bottom) {
-                                    Rectangle().fill(NX.data.opacity(0.16))
-                                    Rectangle().fill(NX.data).frame(height: max(2, geo.size.height * v))
+                                    Rectangle().fill(NX.cpu.opacity(0.16))
+                                    Rectangle().fill(NX.cpu).frame(height: max(2, geo.size.height * v))
                                 }
                                 .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                             }
@@ -105,19 +105,19 @@ struct LocalMonitorView: View {
             note: m.map { L("of %@", NXFormat.bytes($0.total)) + " · " + L("Pressure %@", $0.pressure.title.lowercased()) } ?? snap.memory.unavailableReason?.title
         ) {
             HStack(spacing: NX.Space.m) {
-                LegendSwatch(color: NX.data, label: L("Used"), value: used.last.map { ValueStyle.percent.format($0.value) })
-                LegendSwatch(color: NX.dataSecond, label: L("Pressure"), value: pressure.last.map { ValueStyle.percent.format($0.value) }).help(L("Pressure level") + " · " + L("kernel memorystatus"))
+                LegendSwatch(color: NX.memory, label: L("Used"), value: used.last.map { ValueStyle.percent.format($0.value) })
+                LegendSwatch(color: NX.memorySecond, label: L("Pressure"), value: pressure.last.map { ValueStyle.percent.format($0.value) }).help(L("Pressure level") + " · " + L("kernel memorystatus"))
             }
         } content: {
             TimeSeriesChart(
-                series: [ChartSeries(id: "used", name: L("Used"), color: NX.data, points: used), ChartSeries(id: "pressure", name: L("Pressure"), color: NX.dataSecond, points: pressure)],
+                series: [ChartSeries(id: "used", name: L("Used"), color: NX.memory, points: used), ChartSeries(id: "pressure", name: L("Pressure"), color: NX.memorySecond, points: pressure)],
                 style: .percent, yDomain: 0...100, xDomain: xDomain, showLegend: false, height: Self.chartHeight)
             if let m {
                 let parts = [("app", L("App"), m.appMemory), ("wired", L("Wired"), m.wired), ("compressed", L("Compressed"), m.compressed), ("cached", L("Cached"), m.cachedFiles)]
                 VStack(alignment: .leading, spacing: 7) {
-                    SegmentBar(segments: parts.enumerated().map { .init(id: $1.0, value: Double($1.2), color: NX.share($0)) }, total: Double(m.total), height: 6)
+                    SegmentBar(segments: parts.enumerated().map { .init(id: $1.0, value: Double($1.2), color: NX.memoryParts[$0]) }, total: Double(m.total), height: 6)
                     FlowLayout(spacing: NX.Space.m) {
-                        ForEach(parts.indices, id: \.self) { LegendSwatch(color: NX.share($0), label: parts[$0].1, value: NXFormat.bytes(parts[$0].2)).fixedSize() }
+                        ForEach(parts.indices, id: \.self) { LegendSwatch(color: NX.memoryParts[$0], label: parts[$0].1, value: NXFormat.bytes(parts[$0].2)).fixedSize() }
                     }
                 }
             }
@@ -135,8 +135,8 @@ struct LocalMonitorView: View {
         ) {
             if hidden == nil, d != nil {
                 HStack(spacing: NX.Space.m) {
-                    LegendSwatch(color: NX.data, label: L("Read"), value: read.last.map { ValueStyle.rate.format($0.value) })
-                    LegendSwatch(color: NX.dataSecond, label: L("Write"), value: write.last.map { ValueStyle.rate.format($0.value) })
+                    LegendSwatch(color: NX.disk, label: L("Read"), value: read.last.map { ValueStyle.rate.format($0.value) })
+                    LegendSwatch(color: NX.diskSecond, label: L("Write"), value: write.last.map { ValueStyle.rate.format($0.value) })
                 }
             }
         } content: {
@@ -144,10 +144,10 @@ struct LocalMonitorView: View {
                 UnavailableValue(reason: hidden)
             } else if d != nil {
                 TimeSeriesChart(
-                    series: [ChartSeries(id: "read", name: L("Read"), color: NX.data, points: read), ChartSeries(id: "write", name: L("Write"), color: NX.dataSecond, points: write)],
+                    series: [ChartSeries(id: "read", name: L("Read"), color: NX.disk, points: read), ChartSeries(id: "write", name: L("Write"), color: NX.diskSecond, points: write)],
                     style: .rate, xDomain: xDomain, showLegend: false, height: Self.chartHeight)
             }
-            if let d { MeterBar(fraction: d.usedFraction, color: Tone.load(d.usedFraction, warn: 0.85, crit: 0.95), height: 6).help(L("%@ used", NXFormat.bytes(d.used, style: .file))) }
+            if let d { MeterBar(fraction: d.usedFraction, color: Tone.load(d.usedFraction, NX.disk, warn: 0.85, crit: 0.95), height: 6).help(L("%@ used", NXFormat.bytes(d.used, style: .file))) }
         }
     }
 
@@ -161,8 +161,8 @@ struct LocalMonitorView: View {
         ) {
             if !off {
                 HStack(spacing: NX.Space.m) {
-                    LegendSwatch(color: NX.data, label: L("Download"))
-                    LegendSwatch(color: NX.dataSecond, label: L("Upload"))
+                    LegendSwatch(color: NX.download, label: L("Download"))
+                    LegendSwatch(color: NX.upload, label: L("Upload"))
                 }
             }
         } content: {
@@ -171,7 +171,7 @@ struct LocalMonitorView: View {
             } else {
                 TimeSeriesChart(
                     series: [
-                        ChartSeries(id: "in", name: L("Download"), color: NX.data, points: series(.netIn)), ChartSeries(id: "out", name: L("Upload"), color: NX.dataSecond, points: series(.netOut)),
+                        ChartSeries(id: "in", name: L("Download"), color: NX.download, points: series(.netIn)), ChartSeries(id: "out", name: L("Upload"), color: NX.upload, points: series(.netOut)),
                     ], style: .rate, xDomain: xDomain, showLegend: false, height: Self.chartHeight)
             }
         }
@@ -187,7 +187,7 @@ struct LocalMonitorView: View {
         } content: {
             if let b {
                 TimeSeriesChart(
-                    series: [ChartSeries(id: "battery", name: L("Charge"), color: low ? NX.critical : NX.data, points: series(.battery))], style: .percent, yDomain: 0...100, xDomain: xDomain,
+                    series: [ChartSeries(id: "battery", name: L("Charge"), color: low ? NX.critical : NX.battery, points: series(.battery))], style: .percent, yDomain: 0...100, xDomain: xDomain,
                     height: Self.chartHeight)
                 facts([
                     (L("Health"), b.healthFraction.map { NXFormat.percent($0) } ?? "—", b.healthFraction.map { L("%@ of design capacity", NXFormat.percent($0)) } ?? ""),

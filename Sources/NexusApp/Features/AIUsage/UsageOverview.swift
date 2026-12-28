@@ -2,8 +2,9 @@ import Charts
 import NexusCore
 import SwiftUI
 
-/// Overview tab: what the usage would cost, what is left of the official limits, when it happened and on
-/// which models. One period and one tool drive every figure, and no figure appears twice.
+/// Overview tab: what the usage would cost, when it happened and on which models. One period and one tool
+/// drive every figure, and no figure appears twice. A colour stands for a model, the same one in the chart,
+/// the bars, the ring and every list.
 struct UsageOverview: View {
   let store: LocalUsageStore
   let prices: PriceUpdater
@@ -13,7 +14,7 @@ struct UsageOverview: View {
   @Environment(AppContainer.self) private var container
   @State private var metric: UsageMetric = .cost
   @State private var selection: Date?
-  /// The part of the ring that is pointed at, on the ring or in the table.
+  /// The model that is pointed at, on the ring or in the table.
   @State private var pointed: String?
   @State private var width: CGFloat = 932
 
@@ -24,7 +25,6 @@ struct UsageOverview: View {
         controls
         headline(d)
       }
-      UsageLimits(snapshot: store.snapshot, source: source)
       UsageNotices(store: store, prices: prices, totals: d.totals, show: show)
       if wide {
         HStack(alignment: .top, spacing: 36) {
@@ -37,9 +37,9 @@ struct UsageOverview: View {
       }
       models(d)
       UsageFeed(store: store, source: source) { show(.calls) }
-      footnote(d)
+      footnote
     }
-    .onChange(of: range) { selection = nil }
+    .onChange(of: range) { (selection, pointed) = (nil, nil) }
     .offeredWidth($width)
   }
 
@@ -103,7 +103,7 @@ struct UsageOverview: View {
   // MARK: Chart
 
   private func chart(_ d: UsageDashboard) -> some View {
-    let points = d.points(metric), guessed = points.contains(where: \.estimated)
+    let points = d.points(metric), mixed = points.mixed
     let unit: Calendar.Component = d.hourly ? .hour : .day
     // Hours count from midnight, days back from today, so that today always has its name.
     let step = d.hourly ? 4 : d.slots.count > 10 ? 5 : 1
@@ -112,7 +112,7 @@ struct UsageOverview: View {
     let fmt: (Double) -> String = metric == .cost ? { NXFormat.usdShort($0) } : { NXFormat.compact($0) }
     let highest = Dictionary(grouping: points, by: \.start).values.map { $0.map(\.value).reduce(0, +) }.max() ?? 0
     return VStack(alignment: .leading, spacing: NX.Space.m) {
-      SectionTitle(title: d.hourly ? L("Per hour") : L("Per day"), detail: guessed ? L("Paler: estimated") : nil) {
+      SectionTitle(title: d.hourly ? L("Per hour") : L("Per day"), detail: mixed ? L("Faded: estimated") : nil) {
         QuietTabs(title: L("Metric"), selection: $metric, options: UsageMetric.allCases.map { ($0, $0.title) })
       }
       Chart {
@@ -120,12 +120,12 @@ struct UsageOverview: View {
           BarMark(
             x: .value(L("Time"), p.start, unit: unit), y: .value(metric.title, p.value), width: .fixed(barWidth(d.slots.count))
           )
-          .foregroundStyle(by: .value(L("Source"), p.source.rawValue))
-          .opacity((selected == nil || p.start == selected ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
+          .foregroundStyle(by: .value(L("Model"), p.part))
+          .opacity((selected == nil || p.start == selected ? 1 : 0.4) * (pointed == nil || p.part == pointed ? 1 : 0.2) * (p.estimated && mixed ? NX.estimated : 1))
           .cornerRadius(3)
         }
       }
-      .chartForegroundStyleScale(domain: d.sources.map(\.rawValue), range: d.sources.map { color($0, in: d) })
+      .chartForegroundStyleScale(domain: d.parts.isEmpty ? [""] : d.parts.map(\.id), range: d.parts.isEmpty ? [NX.others] : d.parts.map(color))
       .chartLegend(.hidden)
       .chartYScale(domain: 0...(highest > 0 ? highest * 1.06 : 1))
       .chartYAxis {
@@ -146,7 +146,7 @@ struct UsageOverview: View {
         }
       }
       .chartPointer($selection, mark: selected.map { slotMiddle($0, unit) }, gap: barWidth(d.slots.count) / 2 + 8) {
-        d.tip(at: selected ?? d.now, metric, tools: tools(d)) { color($0, in: d) }
+        d.tip(at: selected ?? d.now, metric, color: color)
       }
       .frame(height: 220)
       .accessibilityLabel(L("Usage chart"))
@@ -154,10 +154,7 @@ struct UsageOverview: View {
   }
 
   private func tools(_ d: UsageDashboard) -> [LocalSource] { d.sources.filter { d.bySource[$0] != nil } }
-
-  /// Tools have colours only to be told apart. One that is alone is drawn like any other quantity, unless
-  /// it was picked from several and should stay the one it was.
-  private func color(_ s: LocalSource, in d: UsageDashboard) -> Color { tools(d).count > 1 || source != nil ? s.color : NX.data }
+  private func color(_ part: UsagePart) -> Color { store.snapshot.color(part.model) }
 
   /// Bars stay slim however few of them there are.
   private func barWidth(_ count: Int) -> CGFloat {
@@ -173,7 +170,7 @@ struct UsageOverview: View {
 
   // MARK: Beside the chart
 
-  /// Whose bars these are, and what the new tokens consist of.
+  /// Which tools the models were used with, and what the new tokens consist of.
   private func aside(_ d: UsageDashboard) -> some View {
     let tools = tools(d)
     let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 22)) : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
@@ -181,12 +178,17 @@ struct UsageOverview: View {
       if tools.count > 1 {
         VStack(alignment: .leading, spacing: 8) {
           SectionTitle(title: L("By Tool")).frame(minHeight: 24)
-          ForEach(tools, id: \.self) { s in
-            HStack(spacing: 7) {
-              SourceSwatch(source: s)
-              Text(s.rawValue).foregroundStyle(NX.textSecondary)
-              Spacer(minLength: 8)
-              Text((d.bySource[s] ?? UsageTotals()).text(metric)).fontWeight(.medium)
+          VStack(spacing: 11) {
+            ForEach(tools, id: \.self) { s in
+              VStack(spacing: 5) {
+                HStack(spacing: NX.Space.s) {
+                  Text(s.rawValue).foregroundStyle(NX.textSecondary)
+                  Spacer(minLength: NX.Space.s)
+                  Text((d.bySource[s] ?? UsageTotals()).text(metric)).fontWeight(.medium)
+                }
+                ToolBar(d: d, source: s, metric: metric, color: color)
+              }
+              .accessibilityElement(children: .combine)
             }
           }
         }
@@ -201,31 +203,25 @@ struct UsageOverview: View {
 
   // MARK: Models
 
-  /// A slice of the ring. Its colour marks the same models in the table.
+  /// A slice of the ring.
   private struct Share: Identifiable { var id: String, name: String, value: Double, color: Color }
 
-  /// The five dearest models by name and the others as one, the dearest the darkest.
+  /// Parts of the cost. Where nothing has a price, parts of the new tokens.
   private func shares(_ d: UsageDashboard) -> [Share] {
-    let all = d.byModel.filter { $0.totals.spent > 0 }
-    var parts = all.prefix(5).enumerated().map { i, m in Share(id: m.id, name: modelName(m.model), value: m.costSort, color: NX.share(i)) }
-    let others = all.dropFirst(5)
-    if !others.isEmpty { parts.append(Share(id: Self.rest, name: L("%@ others", others.count), value: others.map(\.costSort).reduce(0, +), color: NX.share(5))) }
-    return parts
+    let priced = d.totals.spent > 0
+    return d.parts.map { Share(id: $0.id, name: $0.name, value: priced ? $0.totals.spent.doubleValue : $0.totals.value(.newTokens), color: color($0)) }
+      .filter { $0.value > 0 }
   }
-  private static let rest = "rest"
 
   private func models(_ d: UsageDashboard) -> some View {
-    let parts = shares(d)
-    func part(_ r: UsageModelRow) -> Share? { parts.first { $0.id == r.model } ?? (r.costSort > 0 ? parts.first { $0.id == Self.rest } : nil) }
-    let total = max(parts.map(\.value).reduce(0, +), 0.000_001)
+    let parts = shares(d), total = max(parts.map(\.value).reduce(0, +), 0.000_001)
     let shown = parts.first { $0.id == pointed } ?? parts.first
     let table = QuietTable(
-      d.models, columns: columns(d, marks: parts.count > 1) { part($0)?.color ?? NX.track }, sortedBy: L("Cost"),
-      lit: { r in pointed != nil && part(r)?.id == pointed }, point: { pointed = $0.flatMap { part($0)?.id } }
-    ) { ModelDetail(row: $0) }
+      d.models, columns: columns(d), sortedBy: L("Cost"),
+      lit: { r in pointed != nil && d.part(of: r.model)?.id == pointed }, point: { pointed = $0.flatMap { d.part(of: $0.model)?.id } }
+    ) { ModelDetail(row: $0, color: store.snapshot.color($0.model)) }
     return VStack(alignment: .leading, spacing: NX.Space.xs) {
-      // One model alone is the whole; its share would say nothing.
-      if let shown, parts.count > 1 {
+      if let shown {
         if wide {
           SectionTitle(title: L("By Model"))
           HStack(alignment: .top, spacing: 36) {
@@ -267,8 +263,8 @@ struct UsageOverview: View {
     .accessibilityHidden(true)
   }
 
-  private func columns(_ d: UsageDashboard, marks: Bool, color: @escaping (UsageModelRow) -> Color) -> [QuietColumn<UsageModelRow>] {
-    let several = tools(d).count > 1
+  private func columns(_ d: UsageDashboard) -> [QuietColumn<UsageModelRow>] {
+    let several = tools(d).count > 1, data = store.snapshot
     func tokens(_ title: String, _ sum: @escaping (UsageTotals) -> (Int?, Int), muted: Bool = false) -> QuietColumn<UsageModelRow> {
       .figure(title, width: 70, order: { r in let s = sum(r.totals); return Double(s.0 ?? s.1) }) { r in
         let s = sum(r.totals)
@@ -276,8 +272,8 @@ struct UsageOverview: View {
       }
     }
     let name = QuietColumn<UsageModelRow>.name(L("Model"), order: { $0.model }, help: { $0.model }) { r in
-      let label = Text(modelName(r.model)).font(NX.Font.mono) + Text(several ? "  " + r.source.rawValue : "").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-      return marks ? swatch(color(r)) + label : label
+      swatch(data.color(r.model)) + Text(modelName(r.model)).font(NX.Font.mono)
+        + Text(several ? "  " + r.source.rawValue : "").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
     }
     let requests = QuietColumn<UsageModelRow>.figure(L("Requests"), width: 56, order: { Double($0.requests) }) { Text(NXFormat.integer($0.totals.requests)) }
     let kinds =
@@ -292,23 +288,23 @@ struct UsageOverview: View {
   }
 
   /// What the figures are, said once at the end of the page.
-  private func footnote(_ d: UsageDashboard) -> some View {
-    let limited = Set(store.snapshot.limits(of: source, now: container.now).map(\.source)), silent = tools(d).filter { !limited.contains($0) }
-    return Text(
-      L("API list prices, not a bill or remaining quota.")
-        + (limited.isEmpty || silent.isEmpty ? "" : " " + L("The logs of %@ do not state any limits.", listed(silent.map(\.rawValue)))))
-      .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
+  private var footnote: some View {
+    Text(L("API list prices, not a bill or remaining quota.")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
   }
 }
 
 /// One model in full: the kinds of tokens in proportion, and how much of it has a price.
 private struct ModelDetail: View {
   let row: UsageModelRow
+  let color: Color
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(modelName(row.model)).font(NX.Font.cardTitle).textSelection(.enabled)
+        HStack(spacing: 7) {
+          RoundedRectangle(cornerRadius: 2.5).fill(color).frame(width: 10, height: 10).accessibilityHidden(true)
+          Text(modelName(row.model)).font(NX.Font.cardTitle).textSelection(.enabled)
+        }
         Text(row.source.rawValue + " · " + (row.totals.requests == 1 ? L("%@ request", 1) : L("%@ requests", NXFormat.integer(row.totals.requests)))).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
       }
       TokenMix(totals: row.totals, kinds: TokenKind.allCases)
@@ -337,7 +333,6 @@ struct UsageFeed: View {
 
   var body: some View {
     let rows = Array(store.snapshot.recent.lazy.filter { source == nil || $0.source == source }.prefix(limit))
-    let several = store.snapshot.coverage.values.filter { $0.total > 0 }.count > 1
     VStack(alignment: .leading, spacing: NX.Space.xs) {
       SectionTitle(title: L("Latest calls")) { Button(L("Show All"), action: showAll).buttonStyle(.quiet).padding(.trailing, -7) }
         .help(store.watching ? L("New records appear here about half a second after they are written") : "")
@@ -349,7 +344,7 @@ struct UsageFeed: View {
             rows,
             columns: [
               .name(L("Time"), width: 84, help: \.captured) { Text(NXFormat.relative($0.time, now: context.date)).foregroundStyle(NX.textSecondary) },
-              CallColumn.model(marked: several), CallColumn.new, CallColumn.cacheRead, CallColumn.cost,
+              CallColumn.model(store.snapshot), CallColumn.new, CallColumn.cacheRead, CallColumn.cost,
             ])
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: rows.first?.id)

@@ -28,7 +28,7 @@ struct UsagePrices: View {
         } else {
           header
           ForEach(lines, id: \.[0].id) { line in
-            PriceRow(row: line[0], sources: line.map(\.source), marks: lines.map(\.count).max() ?? 1, editing: $editing) {
+            PriceRow(row: line[0], color: data.color(line[0].model), sources: line.map(\.source), editing: $editing) {
               store.setPrice($0, sources: line.map(\.source), model: line[0].model)
             }
           }
@@ -113,8 +113,9 @@ struct UsagePrices: View {
 private struct PriceRow: View {
   static let column: CGFloat = 70, origin: CGFloat = 184
   let row: UsageModelPrice
-  /// The tools that use the model at this price, and the most any line has, so that the names stay in line.
-  let sources: [LocalSource], marks: Int
+  let color: Color
+  /// The tools that use the model at this price.
+  let sources: [LocalSource]
   @Binding var editing: String?
   var save: (CustomPrice?) -> Void
 
@@ -123,9 +124,10 @@ private struct PriceRow: View {
     Button { editing = row.id } label: {
       HStack(spacing: NX.Space.m) {
         HStack(spacing: NX.Space.s) {
-          HStack(spacing: 3) { ForEach(sources, id: \.self) { SourceSwatch(source: $0) } }.frame(width: CGFloat(marks) * 11 - 3, alignment: .leading)
+          RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
           Text(row.model).font(NX.Font.mono).lineLimit(1).truncationMode(.middle)
-          if let seller = row.seller { Text(seller.rawValue).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1) }
+          Text(([row.seller?.rawValue].compactMap { $0 } + [listed(sources.map(\.rawValue))]).joined(separator: " · "))
+            .font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         price(row.price?.input)
@@ -143,7 +145,7 @@ private struct PriceRow: View {
     .buttonStyle(.plain)
     .hoverHighlight(radius: NX.Radius.small, selected: editing == row.id)
     .padding(.horizontal, -8)
-    .help(listed(sources.map(\.rawValue)) + "\n" + L("Click for its history, or to set your own price"))
+    .help(L("Click for its history, or to set your own price"))
   }
 
   private func price(_ value: Decimal?) -> some View {

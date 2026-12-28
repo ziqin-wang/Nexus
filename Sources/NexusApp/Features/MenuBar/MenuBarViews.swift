@@ -134,10 +134,10 @@ struct MenuBarPanel: View {
     private var gauges: some View {
         let snap = container.local.latest
         return HStack(spacing: 8) {
-            gauge(L("CPU"), snap?.cpu.value?.total, Tone.load(snap?.cpu.value?.total, warn: 0.85), detail: snap.map { L("%@ cores", $0.system.logicalCores) })
-            gauge(L("Memory"), snap?.memory.value?.usedFraction, Tone.load(snap?.memory.value?.usedFraction, warn: 0.9), detail: snap?.memory.value?.pressure.title)
-            gauge(L("Disk"), snap?.disk.value?.usedFraction, Tone.load(snap?.disk.value?.usedFraction, warn: 0.85), detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) })
-            gauge(L("Battery"), snap?.battery.value?.level, NX.data, detail: snap?.battery.value?.state.title)
+            gauge(L("CPU"), snap?.cpu.value?.total, Tone.load(snap?.cpu.value?.total, NX.cpu, warn: 0.85), detail: snap.map { L("%@ cores", $0.system.logicalCores) })
+            gauge(L("Memory"), snap?.memory.value?.usedFraction, Tone.load(snap?.memory.value?.usedFraction, NX.memory, warn: 0.9), detail: snap?.memory.value?.pressure.title)
+            gauge(L("Disk"), snap?.disk.value?.usedFraction, Tone.load(snap?.disk.value?.usedFraction, NX.disk, warn: 0.85), detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) })
+            gauge(L("Battery"), snap?.battery.value?.level, snap?.battery.value.map { $0.state == .discharging && $0.level < 0.2 } == true ? NX.critical : NX.battery, detail: snap?.battery.value?.state.title)
         }
     }
 
@@ -196,7 +196,7 @@ struct MenuBarPanel: View {
     private var footer: some View {
         HStack(spacing: 0) {
             ForEach([AppModule.dashboard, .localMonitor, .servers, .network, .research, .notifications], id: \.self) { m in
-                Button { open(m) } label: { Image(systemName: m.symbol) }.help(m.title).accessibilityLabel(m.title)
+                Button { open(m) } label: { Image(systemName: m.symbol) }.buttonStyle(.quiet(NX.module(m))).help(m.title).accessibilityLabel(m.title)
             }
             Spacer()
             Menu {
@@ -255,7 +255,8 @@ extension PanelSection where Accessory == EmptyView {
     }
 }
 
-/// Today's AI usage in the menu bar panel: cost first, then the tools, their limits and the latest calls.
+/// Today's AI usage in the menu bar panel: cost first, then the tools and the latest calls, both in the
+/// colours of the models.
 struct AIUsageMenuSection: View {
     @Environment(AppContainer.self) private var container
     var open: () -> Void
@@ -283,8 +284,7 @@ struct AIUsageMenuSection: View {
                 }
                 // The cost of the only tool in use is the one above.
                 let used = d.sources.filter { (d.bySource[$0]?.requests ?? 0) > 0 }
-                if used.count > 1 { tools(d, used) }
-                limits(usage.snapshot)
+                if used.count > 1 { tools(d, used, usage.snapshot) }
                 latest(usage.snapshot)
             }
         }
@@ -304,50 +304,17 @@ struct AIUsageMenuSection: View {
         .lineLimit(1)
     }
 
-    private func tools(_ d: UsageDashboard, _ used: [LocalSource]) -> some View {
-        let total = d.totals.spent.doubleValue
-        return bars {
+    private func tools(_ d: UsageDashboard, _ used: [LocalSource], _ data: UsageSnapshot) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
             ForEach(used, id: \.self) { s in
-                let t = d.bySource[s] ?? UsageTotals()
                 GridRow {
-                    name(s, s.rawValue)
-                    MeterBar(fraction: total > 0 ? t.spent.doubleValue / total : 0, color: s.color)
-                    Text(NXFormat.cost(t)).fontWeight(.medium).gridColumnAlignment(.trailing).fixedSize()
+                    Text(s.rawValue).foregroundStyle(NX.textSecondary).frame(width: 82, alignment: .leading)
+                    ToolBar(d: d, source: s) { data.color($0.model) }
+                    Text(NXFormat.cost(d.bySource[s] ?? UsageTotals())).fontWeight(.medium).gridColumnAlignment(.trailing).fixedSize()
                 }
             }
         }
-    }
-
-    /// What is left of the official limits, as long as the last statement still describes the present.
-    @ViewBuilder private func limits(_ snapshot: UsageSnapshot) -> some View {
-        let now = Date.now
-        let known = snapshot.limits(now: now).filter { !$0.isStale(now) && $0.leftText(now) != nil }
-        if !known.isEmpty {
-            bars {
-                ForEach(known.prefix(3)) { q in
-                    let left = q.left(now).map { $0 / 100 }
-                    GridRow {
-                        name(q.source, q.title)
-                        if let left { MeterBar(fraction: left, color: Tone.load(1 - left)) } else { Color.clear.frame(height: 1) }
-                        Text(q.resets.map { L("Starts again %@", NXFormat.relative($0, now: now)) } ?? "").foregroundStyle(NX.textTertiary).gridColumnAlignment(.trailing).fixedSize()
-                        Text(q.leftText(now) ?? "").fontWeight(.medium).gridColumnAlignment(.trailing).fixedSize()
-                    }
-                }
-            }
-        }
-    }
-
-    private func bars(@ViewBuilder rows: () -> some View) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6, content: rows)
-            .font(NX.Font.caption).monospacedDigit().lineLimit(1)
-    }
-
-    private func name(_ source: LocalSource, _ text: String) -> some View {
-        HStack(spacing: 6) {
-            SourceSwatch(source: source)
-            Text(text).foregroundStyle(NX.textSecondary)
-        }
-        .frame(width: 96, alignment: .leading)
+        .font(NX.Font.caption).monospacedDigit().lineLimit(1)
     }
 
     private func latest(_ snapshot: UsageSnapshot) -> some View {
@@ -355,7 +322,7 @@ struct AIUsageMenuSection: View {
             VStack(spacing: 5) {
                 ForEach(snapshot.recent.prefix(3)) { r in
                     HStack(spacing: 6) {
-                        SourceSwatch(source: r.source)
+                        RoundedRectangle(cornerRadius: 2).fill(snapshot.color(r.model)).frame(width: 8, height: 8).accessibilityHidden(true)
                         Text(modelName(r.model)).font(NX.Font.monoSmall)
                         Text(NXFormat.relative(r.time, now: context.date)).foregroundStyle(NX.textTertiary)
                         Spacer(minLength: 4)

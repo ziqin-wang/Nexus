@@ -95,9 +95,9 @@ struct ServerListItem: View {
                 if !runtime.state.isOnline { Text(runtime.state.title).font(NX.Font.caption).foregroundStyle(NX.textSecondary) }
             }
             HStack(spacing: NX.Space.s) {
-                meter(L("CPU"), snap?.cpuUsage, warns: true)
-                meter(L("MEM"), snap?.memoryFraction, warns: true)
-                if let gpus = snap?.gpus, !gpus.isEmpty { meter(L("GPU"), snap?.averageGPUUtilization.map { $0 / 100 }) }
+                meter(L("CPU"), snap?.cpuUsage, NX.cpu, warns: true)
+                meter(L("MEM"), snap?.memoryFraction, NX.memory, warns: true)
+                if let gpus = snap?.gpus, !gpus.isEmpty { meter(L("GPU"), snap?.averageGPUUtilization.map { $0 / 100 }, NX.gpu) }
             }
         }
         .lineLimit(1)
@@ -107,7 +107,7 @@ struct ServerListItem: View {
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
 
-    private func meter(_ label: String, _ v: Double?, warns: Bool = false) -> some View {
+    private func meter(_ label: String, _ v: Double?, _ color: Color, warns: Bool = false) -> some View {
         VStack(spacing: 3) {
             HStack(spacing: 3) {
                 Text(label).foregroundStyle(NX.textTertiary)
@@ -115,7 +115,7 @@ struct ServerListItem: View {
                 Text(v.map { NXFormat.percent($0) } ?? "—").foregroundStyle(NX.textSecondary).monospacedDigit()
             }
             .font(NX.Font.caption).minimumScaleFactor(0.8)
-            MeterBar(fraction: v, color: warns ? Tone.load(v, warn: 0.9) : NX.data, height: 3)
+            MeterBar(fraction: v, color: warns ? Tone.load(v, color, warn: 0.9) : color, height: 3)
         }
     }
 }
@@ -289,16 +289,16 @@ struct ServerDetail: View {
         return VStack(alignment: .leading, spacing: NX.Space.s) {
             Card {
                 CardColumns(minimum: 110, spacing: NX.Space.xl, lineSpacing: 18, fillsLastRow: false) {
-                    Reading(label: L("CPU"), value: NXFormat.percent(snap.cpuUsage), fraction: snap.cpuUsage ?? 0, color: Tone.load(snap.cpuUsage, warn: 0.9), detail: L("%@ cores", snap.cpuCores.map(String.init) ?? "—"))
+                    Reading(label: L("CPU"), value: NXFormat.percent(snap.cpuUsage), fraction: snap.cpuUsage ?? 0, color: Tone.load(snap.cpuUsage, NX.cpu, warn: 0.9), detail: L("%@ cores", snap.cpuCores.map(String.init) ?? "—"))
                     Reading(
-                        label: L("Memory"), value: NXFormat.percent(snap.memoryFraction), fraction: snap.memoryFraction ?? 0, color: Tone.load(snap.memoryFraction, warn: 0.9),
+                        label: L("Memory"), value: NXFormat.percent(snap.memoryFraction), fraction: snap.memoryFraction ?? 0, color: Tone.load(snap.memoryFraction, NX.memory, warn: 0.9),
                         detail: NXFormat.bytes(snap.memoryUsed) + " / " + NXFormat.bytes(snap.memoryTotal))
                     Reading(
-                        label: L("Root disk"), value: NXFormat.percent(snap.diskFraction), fraction: snap.diskFraction ?? 0, color: Tone.load(snap.diskFraction, warn: 0.85),
+                        label: L("Root disk"), value: NXFormat.percent(snap.diskFraction), fraction: snap.diskFraction ?? 0, color: Tone.load(snap.diskFraction, NX.disk, warn: 0.85),
                         detail: NXFormat.bytes(snap.diskUsed, style: .file) + " / " + NXFormat.bytes(snap.diskTotal, style: .file))
                     if !snap.gpus.isEmpty {
                         let load = snap.averageGPUUtilization.map { $0 / 100 }
-                        Reading(label: L("GPU"), value: NXFormat.percent(load), fraction: load ?? 0, detail: L("%@ of %@ idle", idle, snap.gpus.count)).help(L("Average of all GPUs"))
+                        Reading(label: L("GPU"), value: NXFormat.percent(load), fraction: load ?? 0, color: NX.gpu, detail: L("%@ of %@ idle", idle, snap.gpus.count)).help(L("Average of all GPUs"))
                     }
                 }
             }
@@ -313,8 +313,8 @@ struct ServerDetail: View {
     /// The two lines are named by the title, so they need no legend; their values now are in the readings.
     private var trend: some View {
         let lines = [
-            ChartSeries(id: "cpu", name: L("CPU"), color: NX.data, points: points(ServerSeries.cpu(server.id))),
-            ChartSeries(id: "mem", name: L("Memory"), color: NX.dataSecond, points: points(ServerSeries.memory(server.id))),
+            ChartSeries(id: "cpu", name: L("CPU"), color: NX.cpu, points: points(ServerSeries.cpu(server.id))),
+            ChartSeries(id: "mem", name: L("Memory"), color: NX.memory, points: points(ServerSeries.memory(server.id))),
         ]
         return VStack(alignment: .leading, spacing: NX.Space.m) {
             HStack(spacing: compact ? 10 : NX.Space.l) {
@@ -443,7 +443,7 @@ private struct GPUTable: View {
                     }
                     .foregroundStyle(NX.textSecondary)
                     if !compact { Text(power(g)).foregroundStyle(NX.textSecondary) }
-                    IntensityStrip(points: series[i], domain: shown, pointer: $pointer)
+                    IntensityStrip(points: series[i], domain: shown, pointer: $pointer, color: NX.gpu)
                 }
                 .frame(height: 38)
                 .accessibilityElement(children: .combine)
@@ -472,7 +472,7 @@ private struct GPUTable: View {
             } else {
                 Text(L("%@/%@ GB", NXFormat.number((g.memoryUsedMiB ?? 0) / 1_024, digits: 1), NXFormat.number((g.memoryTotalMiB ?? 0) / 1_024, digits: 0)))
             }
-            MeterBar(fraction: past.map { $0.map { $0 / 100 } } ?? g.memoryFraction, color: full ? NX.warning : NX.data)
+            MeterBar(fraction: past.map { $0.map { $0 / 100 } } ?? g.memoryFraction, color: full ? NX.warning : NX.gpu)
         }
         .frame(width: compact ? 74 : 96)
     }

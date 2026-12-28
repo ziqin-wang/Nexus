@@ -3,8 +3,22 @@ import SwiftUI
 
 // Shared pieces of the AI usage page, dashboard card and menu bar.
 
+extension UsageSnapshot {
+  /// The colour of a model, the same wherever it is shown. Nil stands for the smaller ones together.
+  func color(_ model: String?) -> Color { model.map { NX.model(hues[$0]) } ?? NX.others }
+}
+
+extension [UsagePoint] {
+  /// Known costs and estimates side by side: only then are the estimates faded, to tell them apart.
+  var mixed: Bool { contains(where: \.estimated) && contains { !$0.estimated && $0.value > 0 } }
+}
+
+extension UsagePart {
+  var name: String { model.map(modelName) ?? L("%@ others", count) }
+}
+
 extension LocalSource {
-  /// Assigned by entity, never by rank.
+  /// Where a tool is meant rather than a model: the first colour of its maker's models.
   var color: Color {
     switch self {
     case .claude: NX.series(1)
@@ -28,11 +42,11 @@ extension UsageTotals {
 }
 
 extension UsageDashboard {
-  /// What each tool used in the day or hour that is pointed at, and all of them together.
-  @MainActor func tip(at start: Date, _ metric: UsageMetric, tools: [LocalSource], width: CGFloat = 190, color: (LocalSource) -> Color) -> ChartTip {
-    let used = tools.map { ($0, totals(at: start, $0)) }
-    var rows = used.map { (name: $0.0.rawValue, value: $0.1.text(metric), color: Optional(color($0.0))) }
-    if used.count > 1 {
+  /// What each model used in the day or hour that is pointed at, and all of them together.
+  @MainActor func tip(at start: Date, _ metric: UsageMetric, width: CGFloat = 220, color: (UsagePart) -> Color) -> ChartTip {
+    let used = parts.map { ($0, totals(at: start, $0)) }.filter { $0.1.requests > 0 }
+    var rows = used.map { (name: $0.0.name, value: $0.1.text(metric), color: Optional(color($0.0))) }
+    if used.count != 1 {
       let known = used.map { $0.1.value(metric) }.reduce(0, +), estimate = metric == .cost ? used.map(\.1.estimatedCost).reduce(0, +) : 0
       let sums = [
         known > 0 || estimate == 0 ? metric == .cost ? NXFormat.usd(Decimal(known)) : NXFormat.compact(known) : nil,
@@ -61,6 +75,14 @@ enum TokenKind: CaseIterable {
     case .writes: L("Cache write")
     case .output: L("Output")
     case .cached: L("Cache read")
+    }
+  }
+  var color: Color {
+    switch self {
+    case .fresh: NX.tokenInput
+    case .writes: NX.tokenWrite
+    case .output: NX.tokenOutput
+    case .cached: NX.unknown
     }
   }
   /// The sum, and what is known of it when some log leaves the count out.
@@ -92,12 +114,25 @@ struct TokenMix: View {
             Text(NXFormat.tokens(n.sum, atLeast: n.atLeast)).fontWeight(.medium)
             Text(NXFormat.percent(share)).foregroundStyle(NX.textTertiary).frame(width: 32, alignment: .trailing)
           }
-          MeterBar(fraction: share > 0 ? share : nil)
+          MeterBar(fraction: share > 0 ? share : nil, color: kind.color)
         }
         .accessibilityElement(children: .combine)
       }
     }
     .font(NX.Font.callout).monospacedDigit().lineLimit(1)
+  }
+}
+
+/// What a tool used of everything, in the colours of its models.
+struct ToolBar: View {
+  let d: UsageDashboard
+  let source: LocalSource
+  var metric = UsageMetric.cost
+  let color: (UsagePart) -> Color
+
+  var body: some View {
+    let amount: (UsageTotals) -> Double = { metric == .cost ? $0.spent.doubleValue : $0.value(metric) }
+    SegmentBar(segments: d.split(source).map { .init(id: $0.part.id, value: amount($0.totals), color: color($0.part)) }.filter { $0.value > 0 }, total: amount(d.totals), height: 4)
   }
 }
 
@@ -229,7 +264,7 @@ struct UsageAuthorizationCard: View {
         CardHeader(L("Usage recorded on this Mac"), symbol: "internaldrive")
         Text(
           L(
-            "NEXUS reads the logs these tools write anyway and keeps only token counts, models, times and limits. No text is kept, nothing is sent, and the tools are left as they are."
+            "NEXUS reads the logs these tools write anyway and keeps only token counts, models and times. No text is kept, nothing is sent, and the tools are left as they are."
           )
         )
         .font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)

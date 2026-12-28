@@ -209,6 +209,31 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: copy.path))
   }
 
+  /// 1.6 and 1.7 recorded what Codex says about the limits of a plan. Nothing of that is kept, the
+  /// requests are, and the table is still there for these versions.
+  @Test func limitsRecordedByOlderVersionsAreForgotten() async throws {
+    let folder = makeTempDirectory(), logs = makeTempDirectory(), url = folder.appendingPathComponent("usage.sqlite")
+    try write(log(["1", "2"]), logs.appendingPathComponent("a.jsonl"))
+    _ = try await UsageIndex(directory: folder, roots: [.claude: logs]).scan()
+    do {
+      try SQLiteConnection(path: url.path).execute(
+        """
+        CREATE TABLE quotas(
+          key TEXT PRIMARY KEY, source TEXT NOT NULL, pool TEXT NOT NULL, name TEXT, span INTEGER NOT NULL,
+          value REAL NOT NULL, resets REAL, plan TEXT, since REAL NOT NULL, until REAL NOT NULL);
+        INSERT INTO quotas VALUES('Codex|OLD_LIMIT','Codex','OLD_LIMIT',NULL,300,12,NULL,'plus',1790000000,1790000600);
+        """)
+    }
+    let s = try await UsageIndex(directory: folder, roots: [.claude: logs]).load()
+    #expect(Tally(s).requests == 2)
+    let rows = try SQLiteConnection(path: url.path).prepare("SELECT count(*) FROM quotas")
+    #expect(try rows.step() && rows.int(0) == 0)
+    // Not even in the pages the database has given back.
+    for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+      #expect(try Data(contentsOf: folder.appendingPathComponent(name)).range(of: Data("OLD_LIMIT".utf8)) == nil, "\(name)")
+    }
+  }
+
   // MARK: Damage
 
   /// Requests whose log is gone can only come from the old database; the others are read again.

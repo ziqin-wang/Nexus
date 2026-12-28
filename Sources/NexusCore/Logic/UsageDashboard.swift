@@ -127,16 +127,28 @@ public struct UsageTotals: Sendable, Equatable {
   }
 }
 
-/// One stacked segment of the chart: a period slot and a tool.
+/// A model as a part of the period, whatever tools it was used with. Those too small to be named are
+/// one part together.
+public struct UsagePart: Identifiable, Sendable {
+  /// Nil for the smaller ones.
+  public let model: String?
+  /// How many models it stands for.
+  public let count: Int
+  public let totals: UsageTotals
+  public var id: String { model ?? "" }
+}
+
+/// One stacked segment of the chart: a period slot and a part.
 public struct UsagePoint: Identifiable, Sendable {
   public var start: Date
-  public var source: LocalSource
+  /// `UsagePart.id`
+  public var part: String
   public var value: Double
   /// The slot lies after now (later hours of today).
   public var future: Bool
   /// The estimated cost of the slot, a segment of its own on top of the known one.
   public var estimated = false
-  public var id: String { "\(start.timeIntervalSince1970)/\(source.rawValue)" + (estimated ? "/≈" : "") }
+  public var id: String { "\(start.timeIntervalSince1970)/\(part)" + (estimated ? "/≈" : "") }
 }
 
 public struct UsageModelRow: Identifiable, Sendable {
@@ -152,14 +164,6 @@ public struct UsageModelRow: Identifiable, Sendable {
   public var cachedSort: Int { totals.cached ?? totals.atLeast.cached }
   public var newSort: Int { totals.newTokens ?? totals.atLeast.new }
   /// By everything the model probably cost; the row says how much of it is an estimate.
-  public var costSort: Double { totals.spent.doubleValue }
-}
-
-/// One model, whatever tools it was used with.
-public struct UsageModelShare: Identifiable, Sendable {
-  public let model: String
-  public let totals: UsageTotals
-  public var id: String { model }
   public var costSort: Double { totals.spent.doubleValue }
 }
 
@@ -179,12 +183,15 @@ public struct UsageDashboard: Sendable {
   public let bySource: [LocalSource: UsageTotals]
   public let byOrigin: [UsageOrigin: Int]
   public let models: [UsageModelRow]
+  /// The models across tools, the dearest first: seven by name and the others as one. Chart, ring, list
+  /// and tips all show these, so that a colour means the same in each of them.
+  public let parts: [UsagePart]
   /// Chart slot starts: hours of today for `.today`, otherwise days.
   public let slots: [Date]
   public var hourly: Bool { range == .today }
   /// Tools to show: the usual ones always, others when they were used in this period.
   public let sources: [LocalSource]
-  private let slotTotals: [String: UsageTotals]
+  private let slotTotals: [Date: [String: UsageTotals]]
   /// Known cost per day, the days written as in the exchange tables.
   private let costs: [(day: Date, cost: Decimal)]
   private let here: Date
@@ -248,10 +255,20 @@ public struct UsageDashboard: Sendable {
         previous.add(b)
       }
     }
-    var slotTotals = [String: UsageTotals]()
-    func slotKey(_ start: Date, _ source: LocalSource) -> String {
-      "\(start.timeIntervalSince1970)/\(source.rawValue)"
+    var sums = [String: UsageTotals]()
+    for row in models.values { sums[row.model, default: UsageTotals()].add(row.totals) }
+    let ranked = sums.sorted {
+      ($0.value.spent, $0.value.value(.newTokens), $1.key) > ($1.value.spent, $1.value.value(.newTokens), $0.key)
     }
+    // One more by name takes no more room than "1 other".
+    let named = ranked.prefix(ranked.count == Self.named + 1 ? ranked.count : Self.named), others = ranked.dropFirst(named.count)
+    var parts = named.map { UsagePart(model: $0.key, count: 1, totals: $0.value) }
+    if !others.isEmpty {
+      parts.append(UsagePart(model: nil, count: others.count, totals: others.reduce(into: UsageTotals()) { $0.add($1.value) }))
+    }
+    let names = Set(named.map(\.key))
+    var slotTotals = [Date: [String: UsageTotals]]()
+    func chart(_ b: UsageBucket) { slotTotals[b.day, default: [:]][names.contains(b.model) ? b.model : "", default: UsageTotals()].add(b) }
     if range == .today {
       // Yesterday up to the same hour, from hourly buckets.
       let yesterday = day(-1)
@@ -259,7 +276,7 @@ public struct UsageDashboard: Sendable {
       let cutoff = calendar.date(byAdding: .day, value: -1, to: hour)!
       for b in snapshot.hourly.filter(included) {
         if b.day >= today {
-          slotTotals[slotKey(b.day, b.source), default: UsageTotals()].add(b)
+          chart(b)
           if b.day < hour { finished.add(b) }
         } else if b.day >= yesterday && b.day < cutoff {
           previous.add(b)
@@ -267,9 +284,7 @@ public struct UsageDashboard: Sendable {
       }
       slots = (0..<24).map { calendar.date(byAdding: .hour, value: $0, to: today)! }
     } else {
-      for b in daily where b.day >= first && b.day <= today {
-        slotTotals[slotKey(b.day, b.source), default: UsageTotals()].add(b)
-      }
+      for b in daily where b.day >= first && b.day <= today { chart(b) }
       let count = (calendar.dateComponents([.day], from: first, to: today).day ?? 0) + 1
       slots = (0..<count).map { day($0, from: first) }
     }
@@ -279,6 +294,7 @@ public struct UsageDashboard: Sendable {
     self.bySource = bySource
     self.byOrigin = byOrigin
     self.models = models.values.sorted { ($0.costSort, $1.id) > ($1.costSort, $0.id) }
+    self.parts = parts
     self.slotTotals = slotTotals
     sources = LocalSource.allCases.filter { tools?.contains($0) ?? (LocalSource.standard.contains($0) || bySource[$0] != nil) }
     costs = Dictionary(grouping: daily.filter { $0.day >= first && $0.day <= today }, by: \.day).map { day, all in
@@ -288,11 +304,22 @@ public struct UsageDashboard: Sendable {
     self.snapshot = (snapshot.exchange, snapshot.valuation)
   }
 
-  /// The models across tools, the dearest first.
-  public var byModel: [UsageModelShare] {
-    var sums = [String: UsageTotals]()
-    for row in models { sums[row.model, default: UsageTotals()].add(row.totals) }
-    return sums.map { UsageModelShare(model: $0.key, totals: $0.value) }.sorted { ($0.costSort, $1.model) > ($1.costSort, $0.model) }
+  private static let named = 7
+
+  /// The part a model belongs to.
+  public func part(of model: String) -> UsagePart? { parts.first { $0.model == model } ?? parts.first { $0.model == nil } }
+
+  /// A model across tools.
+  public func totals(of model: String) -> UsageTotals {
+    models.reduce(into: UsageTotals()) { if $1.model == model { $0.add($1.totals) } }
+  }
+
+  /// What a tool used, by part, in the order of `parts`.
+  public func split(_ source: LocalSource) -> [(part: UsagePart, totals: UsageTotals)] {
+    parts.compactMap { p in
+      let own = models.filter { $0.source == source && part(of: $0.model)?.id == p.id }
+      return own.isEmpty ? nil : (p, own.reduce(into: UsageTotals()) { $0.add($1.totals) })
+    }
   }
 
   /// The cost of the period in another currency: every day at its own rate, or all at the latest one
@@ -319,21 +346,23 @@ public struct UsageDashboard: Sendable {
     NXFormat.change(costChange, approximate: finished.estimated + previous.estimated > 0)
   }
 
-  /// Totals of one chart slot for one tool.
-  public func totals(at start: Date, _ source: LocalSource) -> UsageTotals {
-    slotTotals["\(start.timeIntervalSince1970)/\(source.rawValue)"] ?? UsageTotals()
-  }
+  /// Totals of one chart slot for one part.
+  public func totals(at start: Date, _ part: UsagePart) -> UsageTotals { slotTotals[start]?[part.id] ?? UsageTotals() }
 
-  /// One point per slot and included tool, zeros included so the time axis stays continuous, and one
-  /// more where part of the cost is an estimate.
+  /// What to stack in every slot: one point per part, and one more where part of the cost is an
+  /// estimate. A slot without usage has a point of nothing, so that the time axis stays continuous.
   public func points(_ metric: UsageMetric) -> [UsagePoint] {
-    slots.flatMap { start in
-      sources.flatMap { s in
-        let t = totals(at: start, s)
-        let known = UsagePoint(start: start, source: s, value: t.value(metric), future: start > now)
-        guard metric == .cost, t.estimatedCost > 0 else { return [known] }
-        return [known, UsagePoint(start: start, source: s, value: t.estimatedCost.doubleValue, future: false, estimated: true)]
+    slots.flatMap { start -> [UsagePoint] in
+      let used = parts.flatMap { p -> [UsagePoint] in
+        let t = totals(at: start, p), value = t.value(metric)
+        var points = [UsagePoint]()
+        if value > 0 { points.append(UsagePoint(start: start, part: p.id, value: value, future: start > now)) }
+        if metric == .cost, t.estimatedCost > 0 {
+          points.append(UsagePoint(start: start, part: p.id, value: t.estimatedCost.doubleValue, future: start > now, estimated: true))
+        }
+        return points
       }
+      return used.isEmpty ? [UsagePoint(start: start, part: parts.first?.id ?? "", value: 0, future: start > now)] : used
     }
   }
 }

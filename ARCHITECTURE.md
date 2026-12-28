@@ -20,7 +20,7 @@ Stores (NexusCore)        AppContainer · Workspace · *Store（@MainActor @Obse
 Services                  LiveAccessGate · RepeatingTask · RefreshPolicy · NotificationDispatcher · TerminalLauncher · PriceDownload
 Providers                 LocalMetricsProvider · ServerMetricsProvider · NetworkObservationSource（System / Simulated）
 Logic                     LinuxParsers · RemoteQuery · SubscriptionMath · AIUsageMath · ConfigBundle
-                          UsageDashboard · UsageSnapshot · UsageQuota（用量的汇总、口径与额度，见第 10 节）
+                          UsageDashboard · UsageSnapshot · ModelHue（用量的汇总、口径与模型配色，见第 10 节）
                           ModelIdentity · PriceRegistry · PriceFeed · PricePackage · PriceBook · ExchangeBook（见 PRICING_SOURCES.md）
                           NaturalDate · ResearchCapture · SubscriptionCapture（一句话录入）
                           ResearchInsight（实验对比、议程、报告）· SubscriptionExport（CSV、日历）

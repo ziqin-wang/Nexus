@@ -178,6 +178,23 @@ struct Tally: Equatable {
     #expect(t.requests == 3 && t.doubtful == 0 && t.tokens == 1050 + 1450 + 560, "\(t)")
   }
 
+  /// Codex also writes a line when only the limits of the plan have changed. It is neither a request nor
+  /// an error, and nothing of it is kept.
+  @Test func aLimitAloneIsNoRequest() async throws {
+    let limits = #"{"limit_id":"codex","primary":{"used_percent":12,"window_minutes":300,"resets_at":1790009000},"plan_type":"plus"}"#
+    var r = Rollout()
+    r.meta("a", at: 0)
+    r.turn(at: 1)
+    r.limits(limits, at: 2)
+    let none = try await read(.codex, [("a.jsonl", r.text)])
+    #expect(none.buckets.isEmpty && none.recent.isEmpty && none.errors == 0 && none.coverage[.codex]?.total ?? 0 == 0)
+    r.use(1000, 0, 50, at: 10)
+    r.limits(limits, at: 11)
+    r.repeatLast([1000, 0, 0, 50, 0], at: 12, limits: limits)
+    let one = Tally(try await read(.codex, [("a.jsonl", r.text)]))
+    #expect(one.requests == 1 && one.tokens == 1050 && one.doubtful == 0)
+  }
+
   /// A full context window is reported like usage without being any.
   @Test func aFullContextWindowIsNotARequest() async throws {
     for continues in [true, false] {

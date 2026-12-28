@@ -76,9 +76,6 @@ struct UsageQuality: View {
     let facts = totals + [
       count(L("Repetitions removed"), \.repeats), count(L("Parse errors"), \.errors), count(L("Log files"), \.files),
       Fact(id: L("Latest event")) { _, c in (NXFormat.relative(c.last), false) },
-      Fact(id: L("Official Limits")) { s, _ in
-        data.quotas.filter { $0.source == s }.compactMap(\.asOf).max().map { (NXFormat.relative($0), false) } ?? (L("Not in the logs"), true)
-      },
     ]
     return VStack(alignment: .leading, spacing: NX.Space.xs) {
       SectionTitle(title: L("By Tool"))
@@ -117,7 +114,7 @@ struct UsageQuality: View {
           rows,
           columns: [
             .name(L("Model"), order: { $0.model }, help: { $0.model }) { r in
-              Text(modelName(r.model)).font(NX.Font.mono) + Text(several ? "  " + r.source.rawValue : "").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+              swatch(data.color(r.model)) + Text(modelName(r.model)).font(NX.Font.mono) + Text(several ? "  " + r.source.rawValue : "").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             },
             count(L("Requests"), \.requests),
           ] + (width >= 760 ? [count(L("Live event"), \.live), count(L("Catch-up")) { $0.requests - $0.live }] : [])

@@ -17,6 +17,8 @@ struct CommandPalette: View {
         let title: String
         let subtitle: String
         let symbol: String
+        /// Where it leads: its sign wears the colour of that module.
+        var module: AppModule? = nil
         let action: @MainActor () -> Void
     }
 
@@ -25,48 +27,48 @@ struct CommandPalette: View {
         var list: [Item] = []
         if settings.isEnabled(.research) {
             list += [
-                Item(id: "n-todo", title: L("New to-do"), subtitle: L("Research Tasks"), symbol: "circle.badge.plus") { router.module = .research; router.research.capture = .todo },
-                Item(id: "n-exp", title: L("New experiment"), subtitle: L("Research Tasks"), symbol: "flask") { router.module = .research; router.research.capture = .experiment },
-                Item(id: "n-note", title: L("New log entry"), subtitle: L("Research Tasks"), symbol: "square.and.pencil") { router.module = .research; router.research.capture = .note },
+                Item(id: "n-todo", title: L("New to-do"), subtitle: L("Research Tasks"), symbol: "circle.badge.plus", module: .research) { router.module = .research; router.research.capture = .todo },
+                Item(id: "n-exp", title: L("New experiment"), subtitle: L("Research Tasks"), symbol: "flask", module: .research) { router.module = .research; router.research.capture = .experiment },
+                Item(id: "n-note", title: L("New log entry"), subtitle: L("Research Tasks"), symbol: "square.and.pencil", module: .research) { router.module = .research; router.research.capture = .note },
             ]
         }
         if settings.isEnabled(.subscriptions) {
-            list.append(Item(id: "n-sub", title: L("Add subscription"), subtitle: L("Subscriptions"), symbol: "creditcard") { router.module = .subscriptions; router.subscriptions.adding = true })
+            list.append(Item(id: "n-sub", title: L("Add subscription"), subtitle: L("Subscriptions"), symbol: "creditcard", module: .subscriptions) { router.module = .subscriptions; router.subscriptions.adding = true })
         }
         list += AppModule.allCases.filter { settings.isEnabled($0) }.map { m in
-            Item(id: "m-\(m.rawValue)", title: m.title, subtitle: L("Go to module"), symbol: m.symbol) { router.open(m) }
+            Item(id: "m-\(m.rawValue)", title: m.title, subtitle: L("Go to module"), symbol: m.symbol, module: m) { router.open(m) }
         }
         if settings.isEnabled(.research) {
             list += w.research.projects.map { p in
-                Item(id: "p-\(p.id)", title: p.name, subtitle: L("Project · %@", p.stage.title), symbol: "folder") { router.openProject(p.id) }
+                Item(id: "p-\(p.id)", title: p.name, subtitle: L("Project · %@", p.stage.title), symbol: "folder", module: .research) { router.openProject(p.id) }
             }
             list += w.research.tasks.map { t in
-                Item(id: "t-\(t.id)", title: t.name, subtitle: L("Experiment · %@ · %@", t.project, t.status.title), symbol: "flask") { router.openTask(t, in: w.research) }
+                Item(id: "t-\(t.id)", title: t.name, subtitle: L("Experiment · %@ · %@", t.project, t.status.title), symbol: "flask", module: .research) { router.openTask(t, in: w.research) }
             }
-            list.append(Item(id: "a-report", title: L("Copy this week's research report"), subtitle: L("Action"), symbol: "doc.on.doc") {
+            list.append(Item(id: "a-report", title: L("Copy this week's research report"), subtitle: L("Action"), symbol: "doc.on.doc", module: .research) {
                 Pasteboard.copy(w.research.report())
                 toasts.show(L("Report copied as Markdown"))
             })
         }
         if settings.isEnabled(.subscriptions) {
             list += w.subscriptions.subscriptions.map { s in
-                Item(id: "u-\(s.id)", title: s.name, subtitle: L("Subscription · %@", s.status(now: .now).title), symbol: "creditcard") { router.openSubscription(s.id) }
+                Item(id: "u-\(s.id)", title: s.name, subtitle: L("Subscription · %@", s.status(now: .now).title), symbol: "creditcard", module: .subscriptions) { router.openSubscription(s.id) }
             }
         }
         list += w.servers.servers.map { s in
-            Item(id: "s-\(s.id)", title: s.name, subtitle: L("Server · %@", s.tags.joined(separator: ", ")), symbol: "server.rack") { router.openServer(s.id) }
+            Item(id: "s-\(s.id)", title: s.name, subtitle: L("Server · %@", s.tags.joined(separator: ", ")), symbol: "server.rack", module: .servers) { router.openServer(s.id) }
         }
         list += w.ssh.hosts.map { h in
-            Item(id: "h-\(h.id)", title: h.name, subtitle: L("SSH host · %@", h.group), symbol: "terminal") {
+            Item(id: "h-\(h.id)", title: h.name, subtitle: L("SSH host · %@", h.group), symbol: "terminal", module: .ssh) {
                 router.selectedHost = h.id; router.open(.ssh)
             }
         }
         list += [
-            Item(id: "a-read", title: L("Mark all notifications read"), subtitle: L("Action"), symbol: "checkmark.circle") { w.events.markAllRead() },
-            Item(id: "a-net", title: L("Network quality checks…"), subtitle: L("Action"), symbol: "stopwatch") {
+            Item(id: "a-read", title: L("Mark all notifications read"), subtitle: L("Action"), symbol: "checkmark.circle", module: .notifications) { w.events.markAllRead() },
+            Item(id: "a-net", title: L("Network quality checks…"), subtitle: L("Action"), symbol: "stopwatch", module: .network) {
                 router.open(.network); router.network.confirmingQuality = true
             },
-            Item(id: "a-dash", title: L("Customize dashboard"), subtitle: L("Action"), symbol: "rectangle.3.group") {
+            Item(id: "a-dash", title: L("Customize dashboard"), subtitle: L("Action"), symbol: "rectangle.3.group", module: .dashboard) {
                 router.open(.dashboard); router.showCustomizeDashboard = true
             },
             Item(id: "a-lang", title: L("Switch language to %@", container.settings.language.other.nativeName), subtitle: "Language · 语言", symbol: "globe") {
@@ -85,7 +87,7 @@ struct CommandPalette: View {
         let contains = all.filter { i in !starts.contains { $0.id == i.id } && (i.title.localizedCaseInsensitiveContains(typed) || i.subtitle.localizedCaseInsensitiveContains(typed)) }
         var out = Array((starts + contains).prefix(12))
         if container.settings.isEnabled(.research) {
-            out.append(Item(id: "c-todo", title: L("Add to-do “%@”", typed), subtitle: L("Research Tasks"), symbol: "circle.badge.plus") {
+            out.append(Item(id: "c-todo", title: L("Add to-do “%@”", typed), subtitle: L("Research Tasks"), symbol: "circle.badge.plus", module: .research) {
                 router.module = .research
                 router.research.captureText = typed
                 router.research.capture = .todo
@@ -117,7 +119,7 @@ struct CommandPalette: View {
                         ForEach(Array(list.enumerated()), id: \.element.id) { idx, item in
                             Button { run(idx) } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: item.symbol).frame(width: 20).foregroundStyle(idx == highlighted ? NX.accent : NX.textSecondary)
+                                    Image(systemName: item.symbol).frame(width: 20).foregroundStyle(item.module.map { NX.module($0) } ?? NX.textSecondary)
                                     Text(item.title).font(NX.Font.body)
                                     Spacer()
                                     Text(item.subtitle).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)

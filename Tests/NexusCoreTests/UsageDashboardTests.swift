@@ -67,9 +67,9 @@ import Testing
     #expect(today.totals.cost == 3 && today.previous.cost == 2 && today.costChange == 0.5)
     #expect(today.hourly && today.slots.count == 24)
     let points = today.points(.cost)
-    #expect(points.count == 48)
-    #expect(points.first { $0.start == hour(0, 14) && $0.source == .claude }?.value == 2)
-    #expect(points.filter(\.future).count == 16)  // 16:00 … 23:00, both tools
+    #expect(points.count == 24)  // every hour, also those without usage
+    #expect(points.first { $0.start == hour(0, 14) }?.value == 2)
+    #expect(points.filter(\.future).count == 8)  // 16:00 … 23:00
   }
 
   /// A day or hour that is still running is not held against a complete one.
@@ -108,7 +108,7 @@ import Testing
     #expect(row.model == "new" && row.totals.onlyEstimated && !row.totals.isPartial)
     #expect(NXFormat.cost(row.totals) == "≈ $8.00" && NXFormat.estimate(row.totals) == nil)
     let today = d.points(.cost).filter { $0.start == day(0) }
-    #expect(today.map(\.value) == [0, 4, 1] && today.map(\.estimated) == [false, true, false] && Set(today.map(\.id)).count == 3)
+    #expect(today.map(\.value) == [4, 1] && today.map(\.estimated) == [true, false] && today.map(\.part) == ["new", "m"])
     #expect(d.points(.newTokens).allSatisfy { !$0.estimated })
     // 2 + 4 against 4: without the estimate it would look like half as much instead of half more.
     #expect(d.costChange == 0.5 && d.costChangeText?.hasPrefix("↑ ≈") == true)
@@ -118,8 +118,8 @@ import Testing
     // The same model in two tools is one slice of the whole.
     s.buckets.append(bucket(day(0), .cowork, cost: 3))
     let both = UsageDashboard(s, range: .week, now: now, calendar: calendar)
-    #expect(both.models.filter { $0.model == "m" }.count == 3 && both.byModel.map(\.model) == ["new", "m"])
-    #expect(both.byModel.last?.totals.cost == 6 && both.byModel.map(\.totals.spent).reduce(0, +) == both.totals.spent && both.byModel.last?.totals.newTokens == 180)
+    #expect(both.models.filter { $0.model == "m" }.count == 3 && both.parts.map(\.model) == ["new", "m"])
+    #expect(both.parts.last?.totals.cost == 6 && both.parts.map(\.totals.spent).reduce(0, +) == both.totals.spent && both.parts.last?.totals.newTokens == 180)
     s.buckets.removeLast()
     // A further tool takes a line in the periods it was used in, not for ever after.
     s.buckets.append(bucket(day(-3), .gemini, cost: 3))
@@ -127,6 +127,36 @@ import Testing
     #expect(UsageDashboard(s, range: .today, now: now, calendar: calendar).sources == [.claude, .codex])
     s.buckets.removeLast()
     #expect(only([.cowork, .claude]).sources == [.claude, .cowork] && only([.claude]).totals == UsageDashboard(s, range: .week, source: .claude, now: now, calendar: calendar).totals)
+  }
+
+  /// Chart, ring and list show the same models: seven by name, the others as one.
+  @Test func smallModelsAreOnePart() throws {
+    var s = UsageSnapshot()
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"], first = Array(names.prefix(7))
+    for (i, m) in names.enumerated() {
+      s.buckets.append(bucket(day(-min(i, 6)), .claude, cost: Decimal(90 - i * 10), model: m))
+      s.buckets.append(bucket(day(0), .codex, cost: 1, model: m))
+    }
+    let d = UsageDashboard(s, range: .week, now: now, calendar: calendar)
+    #expect(d.parts.map(\.model) == first + [nil] && d.parts.last?.count == 2 && d.parts.last?.totals.cost == 32)
+    #expect(d.parts.map(\.totals.cost).reduce(0, +) == d.totals.cost)
+    #expect(d.part(of: "a")?.model == "a" && d.part(of: "i")?.id == d.parts.last?.id)
+    // Every slot adds up to what the parts say, and nothing is stacked twice.
+    let points = d.points(.cost)
+    #expect(points.map(\.value).reduce(0, +) == d.totals.cost.doubleValue && Set(points.map(\.id)).count == points.count)
+    #expect(points.filter { $0.start == day(0) }.map(\.part) == first + [""])
+    #expect(d.totals(at: day(-6), try #require(d.parts.last)).cost == 30 && d.totals(at: day(-6), d.parts[0]).requests == 0)
+    #expect(d.totals(of: "a").cost == 91 && d.totals(of: "i").cost == 11 && d.totals(of: "none").requests == 0)
+    // What a tool used, in the same order.
+    #expect(d.split(.codex).map(\.totals.cost) == [1, 1, 1, 1, 1, 1, 1, 2] && d.split(.gemini).isEmpty)
+    #expect(d.split(.claude).map(\.totals.cost).reduce(0, +) == d.bySource[.claude]?.cost)
+    // An eighth model is named itself; "1 other" would take the same room.
+    s.buckets.removeAll { $0.model == "i" }
+    #expect(UsageDashboard(s, range: .week, now: now, calendar: calendar).parts.map(\.model) == first + ["h"])
+    // Without any price the tokens decide.
+    s.buckets = [bucket(day(0), .claude, cost: 0, model: "small"), bucket(day(0), .claude, cost: 0, model: "large", output: 9_000)]
+    #expect(UsageDashboard(s, range: .week, now: now, calendar: calendar).parts.map(\.model) == ["large", "small"])
+    #expect(UsageDashboard(UsageSnapshot(), range: .week, now: now, calendar: calendar).points(.cost).count == 7)
   }
 
   @Test func newTokensLeaveOutCacheReads() {
@@ -179,7 +209,8 @@ import Testing
     #expect(s.hourly.count == 1 && s.hourly.first?.cost == s.buckets.first?.cost)
     let call = try #require(s.recent.first)
     #expect(call.cost == Decimal(145) / 1_000_000 && call.fresh == 10 && call.cached == 20 && call.newTokens == 17)
-    let d = UsageDashboard(s, range: .today)
+    // As of the call, which was yesterday during the first minute of a day.
+    let d = UsageDashboard(s, range: .today, now: call.time)
     #expect(d.totals.newTokens == 17 && d.totals.cached == 20 && d.byOrigin[.cli] == 1)
   }
 

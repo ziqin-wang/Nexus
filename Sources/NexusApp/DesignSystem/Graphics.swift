@@ -113,7 +113,7 @@ extension NX {
             .dynamic(light: 0x4153C9, dark: 0x9AA8FB), .dynamic(light: 0x6577E6, dark: 0x7889EE), .dynamic(light: 0x8D9BEF, dark: 0x5B6BCC),
             .dynamic(light: 0xB2BCF5, dark: 0x4654A1), .dynamic(light: 0xD0D7FA, dark: 0x363F77),
         ]
-        return rank < steps.count ? steps[rank] : unknown.opacity(0.45)
+        return rank < steps.count ? steps[rank] : others
     }
 }
 
@@ -126,6 +126,7 @@ struct IntensityStrip: View {
     var domain: ClosedRange<Date>
     /// Where the pointer is, as a fraction of the period, on this strip or on another one.
     @Binding var pointer: Double?
+    var color: Color = NX.data
     var height: CGFloat = 18
 
     var body: some View {
@@ -135,7 +136,7 @@ struct IntensityStrip: View {
             Canvas { context, size in
                 for (i, v) in values.enumerated() {
                     let rect = CGRect(x: CGFloat(i) * cell, y: 0, width: cell - 1.5, height: size.height)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(v.map { NX.data.opacity(0.14 + 0.86 * min(1, $0 / 100)) } ?? NX.track.opacity(0.5)))
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(v.map { color.opacity(0.14 + 0.86 * min(1, $0 / 100)) } ?? NX.track.opacity(0.5)))
                 }
             }
             .overlay(alignment: .topLeading) {

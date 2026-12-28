@@ -221,8 +221,6 @@ public struct UsageSnapshot: Sendable {
   /// Folders and logs that could not be read in the last complete pass.
   public var files = 0, errors = 0, unreadable = 0
   public var folders: [UsageFolder] = []
-  /// Limits as the providers last reported them.
-  public var quotas: [UsageQuota] = []
   /// When the logs were last looked through; nil as long as only the stored history is shown.
   public var scanned: Date?
   /// Changes with everything above except `scanned`.
@@ -240,6 +238,8 @@ public struct UsageSnapshot: Sendable {
   /// Models without a price of their own: estimated, or not priced at all.
   public var modelsWithoutPrice: [UsageModelPrice] { prices.filter { $0.price == nil || $0.price?.origin == .estimated } }
   public var exchange = ExchangeBook([])
+  /// The colour of every model in the index.
+  public var hues: [String: ModelHue] = [:]
   public var bytesRead = 0
 
   public init() {}
