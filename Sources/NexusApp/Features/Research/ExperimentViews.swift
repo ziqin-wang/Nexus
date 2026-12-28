@@ -72,8 +72,7 @@ struct AllExperimentsView: View {
         }
         Page(maxWidth: 1200) {
             HStack(spacing: NX.Space.m) {
-                Picker(L("Filter"), selection: $filter) { ForEach(Filter.allCases) { Text($0.title).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                QuietTabs(title: L("Filter"), selection: $filter, options: Filter.allCases.map { ($0, $0.title) })
                 Spacer(minLength: 0)
                 LayoutPicker(layout: $layout)
             }
@@ -403,12 +402,7 @@ struct ExperimentTimeline: View {
         let rows = tasks.filter { t in t.startedAt.map { (t.endedAt ?? now) >= start && $0 <= now } ?? false }
         VStack(alignment: .leading, spacing: NX.Space.m) {
             HStack(spacing: NX.Space.m) {
-                Picker(L("Range"), selection: $days) {
-                    Text(L("7 days")).tag(7)
-                    Text(L("30 days")).tag(30)
-                    Text(L("90 days")).tag(90)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+                QuietTabs(title: L("Range"), selection: $days, options: [(7, L("7 days")), (30, L("30 days")), (90, L("90 days"))])
                 Spacer()
                 ForEach([ResearchStatus.running, .completed, .failed], id: \.self) { LegendSwatch(color: color($0), label: $0.title) }
             }
@@ -424,7 +418,7 @@ struct ExperimentTimeline: View {
                 .chartXScale(domain: start...now)
                 .chartYScale(domain: rows.map(\.id.uuidString))
                 .chartYAxis {
-                    AxisMarks(position: .leading) { value in
+                    AxisMarks(preset: .extended, position: .leading) { value in
                         AxisValueLabel(centered: true) {
                             if let id = value.as(String.self), let t = rows.first(where: { $0.id.uuidString == id }) {
                                 Text(t.name).font(NX.Font.callout).foregroundStyle(NX.textPrimary).lineLimit(1).frame(width: 170, alignment: .leading)
@@ -433,9 +427,9 @@ struct ExperimentTimeline: View {
                     }
                 }
                 .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                    AxisMarks(values: .automatic(desiredCount: 6)) { v in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
-                        AxisValueLabel(format: .nxDateTime.month(.abbreviated).day()).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+                        AxisValueLabel(format: .nxDateTime.month(.abbreviated).day(), anchor: labelAnchor(v.as(Date.self), in: start...now)).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
                     }
                 }
                 .chartOverlay { proxy in

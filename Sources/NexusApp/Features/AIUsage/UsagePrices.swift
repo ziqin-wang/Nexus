@@ -14,15 +14,12 @@ struct UsagePrices: View {
       updates(data)
       VStack(alignment: .leading, spacing: 0) {
         SectionTitle(title: L("Models You Use"), detail: L("USD per million tokens")) {
-          HStack(spacing: 8) {
-            Text(L("Past usage")).fixedSize()
-            Picker(L("Past usage"), selection: Binding(get: { data.valuation }, set: { store.setValuation($0) })) {
-              Text(L("Price at the time")).tag(PriceValuation.atUse)
-              Text(L("Price today")).tag(PriceValuation.current)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+          HStack(spacing: 18) {
+            Text(L("Past usage")).font(NX.Font.callout).foregroundStyle(NX.textTertiary).fixedSize()
+            QuietTabs(
+              title: L("Past usage"), selection: Binding(get: { data.valuation }, set: { store.setValuation($0) }),
+              options: [(PriceValuation.atUse, L("Price at the time")), (.current, L("Price today"))])
           }
-          .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
           .help(L("Whether usage from before a price change keeps the price that applied then."))
         }
         let lines = data.priceLines
@@ -40,17 +37,15 @@ struct UsagePrices: View {
       }
       footer(data)
     }
-    .frame(maxWidth: 860, alignment: .leading)
-    .frame(maxWidth: .infinity)
   }
 
+  /// The one switch of this page. What it does is spelled out until it is on.
   private func updates(_ data: UsageSnapshot) -> some View {
-    Card {
+    let promise = L("Downloads the public price lists once a day, always whole. Nothing about you or your usage is sent, and the time does not depend on it either.")
+    return Card {
       HStack(alignment: .center, spacing: NX.Space.l) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(L("Keep prices up to date")).font(NX.Font.sectionTitle)
-          Text(L("Downloads the public price lists once a day, always whole. Nothing about you or your usage is sent, and the time does not depend on it either."))
-            .font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(L("Keep prices up to date")).font(NX.Font.bodyMedium)
           HStack(spacing: 6) {
             if prices.updating {
               ProgressView().controlSize(.mini)
@@ -59,22 +54,23 @@ struct UsagePrices: View {
               Image(systemName: Tone.warning.symbol).foregroundStyle(NX.warning)
               Text(error)
             } else if let date = data.pricesUpdated {
-              Image(systemName: "checkmark.circle").foregroundStyle(NX.goodText)
               Text(L("Updated %@", NXFormat.relative(date))).help(NXFormat.dateTime(date))
             } else {
               Text(L("Using the prices that came with this version."))
             }
           }
-          .font(NX.Font.caption).foregroundStyle(NX.textSecondary).padding(.top, 2)
+          .foregroundStyle(NX.textSecondary)
+          if !prices.automatic { Text(promise).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true) }
         }
+        .font(NX.Font.callout)
         Spacer(minLength: 0)
         if prices.automatic {
-          Button(L("Update Now")) { prices.update() }.disabled(prices.updating)
+          Button(L("Update Now")) { prices.update() }.buttonStyle(.quiet(NX.accent)).disabled(prices.updating)
         }
         Toggle(L("Keep prices up to date"), isOn: Binding(get: { prices.automatic }, set: { prices.setAutomatic($0) }))
-          .toggleStyle(.switch).labelsHidden()
+          .toggleStyle(.switch).controlSize(.small).labelsHidden()
       }
-      .padding(4)
+      .help(promise)
     }
   }
 
@@ -107,7 +103,7 @@ struct UsagePrices: View {
         Button(L("Import prices…")) {
           if let url = FilePanels.chooseFile(title: L("Choose local pricing file"), allowedExtensions: ["json"]) { store.importPrices(url) }
         }
-        .buttonStyle(.quiet)
+        .buttonStyle(.quiet).padding(.trailing, -7)
       }
     }
     .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
@@ -142,7 +138,7 @@ private struct PriceRow: View {
           .padding(.leading, NX.Space.l)
       }
       .font(NX.Font.callout).monospacedDigit()
-      .frame(height: 36).padding(.horizontal, 8).contentShape(Rectangle())
+      .frame(height: 34).padding(.horizontal, 8).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .hoverHighlight(radius: NX.Radius.small, selected: editing == row.id)
@@ -245,29 +241,6 @@ private struct PriceEditor: View {
     GridRow {
       Text(title).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
       TextField(title, text: text, prompt: Text("0.00")).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).monospacedDigit()
-    }
-  }
-}
-
-/// Shown on the overview while some model has no price of its own and nobody is looking one up.
-struct MissingPriceNotice: View {
-  let store: LocalUsageStore
-  let prices: PriceUpdater
-  var openPrices: () -> Void
-
-  var body: some View {
-    let missing = store.snapshot.modelsWithoutPrice
-    if let first = missing.first, !prices.automatic {
-      let title = missing.count > 1
-        ? L("%@ models have no published price yet", missing.count)
-        : first.price == nil ? L("No price known for %@", first.model) : L("%@ is priced by estimate", first.model)
-      UsageOffer(
-        symbol: "tag", title: title,
-        message: L("Turn on price updates once, and new models are priced without updating the app."),
-        accept: L("Update Prices Automatically"), action: { prices.setAutomatic(true) }
-      ) {
-        Button(L("Details"), action: openPrices).buttonStyle(.quiet)
-      }
     }
   }
 }

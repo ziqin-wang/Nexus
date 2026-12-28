@@ -239,6 +239,8 @@ private struct SpendingHeader: View {
 struct ChargeStrip: View {
     var days: Int
     var now: Date
+    /// Stands on a panel of its own, as the one that heads a page.
+    var ground = true
     var select: (UUID) -> Void
     @Environment(AppContainer.self) private var container
 
@@ -265,8 +267,8 @@ struct ChargeStrip: View {
                     .accessibilityLabel(due.map(\.subscription.name).joined(separator: ", "))
                 }
             }
-            .padding(.horizontal, NX.Space.s).padding(.top, NX.Space.m).padding(.bottom, NX.Space.s)
-            .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
+            .padding(.horizontal, ground ? NX.Space.s : 0).padding(.top, ground ? NX.Space.m : 5).padding(.bottom, ground ? NX.Space.s : 0)
+            .background(ground ? NX.surface : .clear, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
         }
     }
 }

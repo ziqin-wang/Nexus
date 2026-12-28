@@ -66,15 +66,6 @@ public enum DashboardCard: String, Codable, Sendable, CaseIterable, Identifiable
         }
     }
 
-    /// Column span in the dashboard grid (1 or 2).
-    public var span: Int {
-        switch self {
-        case .health, .vitals, .events: 2
-        case .attention, .fleet, .gpu: 2
-        default: 1
-        }
-    }
-
     public var module: AppModule {
         switch self {
         case .health, .attention: .dashboard

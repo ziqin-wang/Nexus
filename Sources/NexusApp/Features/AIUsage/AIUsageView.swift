@@ -25,6 +25,7 @@ enum UsageTab: String, CaseIterable, Identifiable {
 struct AIUsageView: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
+    @Environment(ToastCenter.self) private var toasts
     @AppStorage("usage.tab") private var tab: UsageTab = .overview
     @AppStorage("usage.range") private var range: UsageRange = .week
     @State private var source: LocalSource?
@@ -33,31 +34,25 @@ struct AIUsageView: View {
     @State private var showHelp = false
 
     private var usage: LocalUsageStore { container.usage }
+    private var manual: AIUsageStore { container.workspace.ai }
 
     var body: some View {
-        Page {
-            if usage.hasStatistics || usage.scanned != nil {
-                UsageStatusBar(store: usage, prices: container.prices, openPrices: { tab = .prices }, openQuality: { tab = .quality })
-                    .frame(maxWidth: tab == .prices || tab == .quality ? 860 : .infinity).frame(maxWidth: .infinity)
-                    .padding(.bottom, tab == .prices || tab == .quality ? NX.Space.s : 0)
-            }
+        Page(maxWidth: 980, spacing: 28) {
             switch tab {
-            case .overview:
-                if usage.hasStatistics {
-                    MissingPriceNotice(store: usage, prices: container.prices) { tab = .prices }
-                    FurtherToolsOffer(store: usage)
-                    UsageOverview(store: usage, range: $range, source: $source) { tab = .calls }
-                } else {
-                    UsageAuthorizationCard(store: usage)
-                }
-            case .calls:
-                if usage.hasStatistics { UsageCalls(store: usage) } else { UsageAuthorizationCard(store: usage) }
-            case .prices:
-                if usage.hasStatistics { UsagePrices(store: usage, prices: container.prices) } else { UsageAuthorizationCard(store: usage) }
+            case .overview where usage.hasStatistics:
+                UsageOverview(store: usage, prices: container.prices, range: $range, source: $source) { tab = $0 }
+            case .calls where usage.hasStatistics:
+                UsageNotices(store: usage, prices: container.prices) { tab = $0 }
+                UsageCalls(store: usage)
+            case .prices where usage.hasStatistics:
+                UsageNotices(store: usage, prices: container.prices) { tab = $0 }
+                UsagePrices(store: usage, prices: container.prices)
+            case .overview, .calls, .prices:
+                UsageAuthorizationCard(store: usage)
             case .quality:
                 UsageQuality(store: usage)
             case .manual:
-                ManualUsageView(editingRecord: $editingRecord, editingQuota: $editingQuota, showHelp: $showHelp)
+                ManualUsageView(editRecord: { editingRecord = $0 }, addRecord: addRecord, editQuota: { editingQuota = $0 }, addQuota: addQuota, importCSV: importCSV)
             }
         }
         .id(tab)  // every tab starts at its top
@@ -68,261 +63,309 @@ struct AIUsageView: View {
                     .pickerStyle(.segmented).labelsHidden()
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                if tab == .manual {
+                    Menu {
+                        Button(L("Add Quota…"), action: addQuota)
+                        Button(L("Import CSV…"), action: importCSV)
+                    } label: { Label(L("More"), systemImage: "ellipsis") }
+                        .menuIndicator(.hidden)
+                    Button(action: addRecord) { Label(L("Add Record"), systemImage: "plus") }.help(L("Add Record"))
+                } else if usage.busy {
+                    ProgressView().controlSize(.small)
+                    Button { usage.cancel() } label: { Label(L("Cancel"), systemImage: "xmark") }.help(L("Cancel"))
+                } else if usage.enabled {
+                    Button { usage.refresh() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }.help(L("Catch up now"))
+                }
                 Button { showHelp = true } label: { Label(L("Help documentation"), systemImage: "questionmark.circle") }
                     .help(L("Help documentation"))
-                if usage.enabled {
-                    Button { usage.refresh() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
-                        .help(L("Catch up now")).disabled(usage.busy)
-                }
             }
         }
-        .sheet(item: $editingRecord) { r in AIRecordEditor(record: r, isNew: !container.workspace.ai.records.contains { $0.id == r.id }) }
-        .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !container.workspace.ai.quotas.contains { $0.id == q.id }) }
+        .sheet(item: $editingRecord) { r in AIRecordEditor(record: r, isNew: !manual.records.contains { $0.id == r.id }) }
+        .sheet(item: $editingQuota) { q in AIQuotaEditor(quota: q, isNew: !manual.quotas.contains { $0.id == q.id }) }
         .sheet(isPresented: $showHelp) { AIUsageHelpView() }
         .onChange(of: router.newItemRequest) {
             tab = .manual
-            editingRecord = AIUsageRecord(tool: container.workspace.ai.tools.first ?? "", date: .now, provenance: .manualEntry)
+            addRecord()
         }
         .onChange(of: router.refreshRequest) { usage.refresh() }
+    }
+
+    private func addRecord() { editingRecord = AIUsageRecord(tool: manual.tools.first ?? "", date: .now, provenance: .manualEntry) }
+    private func addQuota() { editingQuota = AIQuota(tool: manual.tools.first ?? "", label: "", provenance: .manualEntry) }
+
+    private func importCSV() {
+        guard let url = FilePanels.chooseFile(title: L("Import usage CSV"), allowedExtensions: ["csv", "txt"]),
+              let data = try? Data(contentsOf: url), data.count < 10_000_000 else { return }
+        let (ok, skipped) = manual.importCSV(String(decoding: data, as: UTF8.self))
+        toasts.show(L("Imported %@ records, skipped %@", ok, skipped), tone: ok > 0 ? .good : .warning)
     }
 }
 
 /// Manual and imported records and quotas. Totals stay separate from the automatic statistics.
 struct ManualUsageView: View {
+    var editRecord: (AIUsageRecord) -> Void
+    var addRecord: () -> Void
+    var editQuota: (AIQuota) -> Void
+    var addQuota: () -> Void
+    var importCSV: () -> Void
     @Environment(AppContainer.self) private var container
-    @Environment(ToastCenter.self) private var toasts
-    @Binding var editingRecord: AIUsageRecord?
-    @Binding var editingQuota: AIQuota?
-    @Binding var showHelp: Bool
     @State private var metric: ManualUsageMetric = .tokens
     @State private var weekly = false
+    @State private var hovered: Date?
     @State private var selection = Set<UUID>()
 
     private var store: AIUsageStore { container.workspace.ai }
 
-    private func newRecord() -> AIUsageRecord {
-        AIUsageRecord(tool: store.tools.first ?? "", date: .now, provenance: .manualEntry)
-    }
-
     var body: some View {
-        let now = container.now
-        let tools = store.tools
-        VStack(alignment: .leading, spacing: NX.Space.l) {
-            HStack {
-                Text(L("Manual and imported records · separate totals")).font(NX.Font.sectionTitle)
-                Spacer()
-                Button(L("Import CSV…")) { importCSV() }
-                Button(L("Add Quota…")) { editingQuota = AIQuota(tool: tools.first ?? "", label: "", provenance: .manualEntry) }
-                Button(L("Add Record")) { editingRecord = newRecord() }.buttonStyle(.borderedProminent)
-            }
-            if store.records.isEmpty && store.quotas.isEmpty {
-                Card {
-                    EmptyStateView(
-                        symbol: "square.and.pencil", title: L("No manual records"),
-                        message: L("Entries you type in or import from CSV, and quotas you know, appear here. They never add to the automatic statistics or count as official remaining quota."))
+        if store.records.isEmpty && store.quotas.isEmpty {
+            EmptyStateView(
+                symbol: "square.and.pencil", title: L("No manual records"),
+                message: L("Entries you type in or import from CSV, and quotas you know, appear here. They never add to the automatic statistics or count as official remaining quota.")) {
+                HStack(spacing: NX.Space.s) {
+                    Button(L("Add Record"), action: addRecord).buttonStyle(.borderedProminent)
+                    Button(L("Import CSV…"), action: importCSV).buttonStyle(.quiet)
+                    Button(L("Add Quota…"), action: addQuota).buttonStyle(.quiet)
                 }
-            } else {
-                Notice(tone: .info, title: L("Where these numbers come from"),
-                       message: L("Every figure carries a source label. Remaining quota is marked “official” when it follows from the provider's own figures and “by your entries” when you typed them in or imported them; local statistics never imply how much server-side quota remains."),
-                       actionTitle: L("Help documentation"), action: { showHelp = true })
-                summaryRow(now: now, tools: tools)
-                trendCard(now: now, tools: tools)
-                quotasCard(now: now)
-                recordsCard
             }
+            .padding(.top, 60)
+        } else {
+            let now = container.now, tools = store.tools
+            let summaries = AIUsageMath.summaries(store.records, days: 30, now: now)
+            headline(summaries)
+            if !store.quotas.isEmpty { quotas(now: now) }
+            trend(now: now, tools: tools)
+            if summaries.count > 1 { byTool(summaries, tools: tools, now: now) }
+            if !store.records.isEmpty { records }
+            Text(L("Your own entries, kept apart from the automatic statistics. What is left of a quota is marked “official” only when it follows from the provider's own figures."))
+                .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func importCSV() {
-        guard let url = FilePanels.chooseFile(title: L("Import usage CSV"), allowedExtensions: ["csv", "txt"]),
-              let data = try? Data(contentsOf: url), data.count < 10_000_000 else { return }
-        let (ok, skipped) = store.importCSV(String(decoding: data, as: UTF8.self))
-        toasts.show(L("Imported %@ records, skipped %@", ok, skipped), tone: ok > 0 ? .good : .warning)
     }
 
     // MARK: Summary
 
-    private func summaryRow(now: Date, tools: [String]) -> some View {
-        let summaries = AIUsageMath.summaries(store.records, days: 30, now: now)
-        return VStack(alignment: .leading, spacing: NX.Space.s) {
-            SectionTitle(title: L("Last 30 days"))
-            if summaries.isEmpty {
-                Card { Text(L("No usage recorded in the last 30 days.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary) }
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: NX.Space.l)], spacing: NX.Space.l) {
-                ForEach(summaries) { s in
-                    Card {
-                        VStack(alignment: .leading, spacing: NX.Space.m) {
-                            HStack {
-                                IconTile(symbol: "sparkles", color: NX.series(tools.firstIndex(of: s.tool) ?? 0), size: 26)
-                                Text(s.tool).font(NX.Font.cardTitle)
-                                Spacer()
-                                ForEach(Array(s.provenances).sorted { $0.rawValue < $1.rawValue }, id: \.self) { ProvenanceBadge(provenance: $0) }
-                            }
-                            HStack(spacing: NX.Space.l) {
-                                MetricBlock(label: L("Tokens"), value: NXFormat.compact(Double(s.tokens)), font: NX.Font.metricM)
-                                MetricBlock(label: L("Requests"), value: NXFormat.integer(s.requests), font: NX.Font.metricM)
-                                MetricBlock(label: L("Active time"), value: NXFormat.duration(s.minutes * 60), font: NX.Font.metricM)
-                            }
-                            Text(L("Last activity %@", NXFormat.relative(s.lastActivity))).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                        }
-                    }
-                }
-            }
+    private func headline(_ all: [ToolSummary]) -> some View {
+        let sources = all.reduce(into: Set<DataProvenance>()) { $0.formUnion($1.provenances) }.sorted { $0.rawValue < $1.rawValue }
+        return Headline(
+            label: L("Tokens") + " · " + L("Last 30 days"), value: NXFormat.compact(Double(all.map(\.tokens).reduce(0, +))),
+            notes: all.isEmpty
+                ? [(L("No usage recorded in the last 30 days."), "")]
+                : [(listed(all.map(\.tool)), "")] + sources.map { ($0.title, $0.explanation) }
+        ) {
+            MetricBlock(label: L("Requests"), value: NXFormat.integer(all.map(\.requests).reduce(0, +))).fixedSize()
+            MetricBlock(label: L("Active time"), value: NXFormat.duration(all.map(\.minutes).reduce(0, +) * 60)).fixedSize()
+        }
+    }
+
+    private func byTool(_ rows: [ToolSummary], tools: [String], now: Date) -> some View {
+        VStack(alignment: .leading, spacing: NX.Space.xs) {
+            SectionTitle(title: L("By Tool"))
+            QuietTable(
+                rows,
+                columns: [
+                    .name(L("Tool"), order: \.tool) { r in swatch(NX.series(tools.firstIndex(of: r.tool) ?? 0)) + Text(r.tool) },
+                    .figure(L("Tokens"), order: { Double($0.tokens) }) { Text(NXFormat.compact(Double($0.tokens))) },
+                    .figure(L("Requests"), order: { Double($0.requests) }) { Text(NXFormat.integer($0.requests)) },
+                    .figure(L("Active time"), width: 96, order: \.minutes) { Text(NXFormat.duration($0.minutes * 60)) },
+                    .figure(L("Last activity"), width: 96) { Text(NXFormat.relative($0.lastActivity, now: now)).foregroundStyle(NX.textSecondary) },
+                ], sortedBy: L("Tokens"))
         }
     }
 
     // MARK: Trend
 
-    private func trendCard(now: Date, tools: [String]) -> some View {
-        let rows = weekly ? AIUsageMath.weekly(store.records, weeks: 12, now: now) : AIUsageMath.daily(store.records, days: 30, now: now)
-        let value: (DailyUsage) -> Double = { u in
-            switch metric {
-            case .tokens: Double(u.tokens)
-            case .requests: Double(u.requests)
-            case .minutes: u.minutes
+    private func trend(now: Date, tools: [String]) -> some View {
+        let unit: Calendar.Component = weekly ? .weekOfYear : .day, count = weekly ? 12 : 30
+        let rows = weekly ? AIUsageMath.weekly(store.records, weeks: count, now: now) : AIUsageMath.daily(store.records, days: count, now: now)
+        let current = Calendar.current.dateInterval(of: unit, for: now)
+        let slots = (0..<count).reversed().compactMap { back in current.flatMap { Calendar.current.date(byAdding: unit, value: -back, to: $0.start) } }
+        let highest = Dictionary(grouping: rows, by: \.day).values.map { $0.map(value).reduce(0, +) }.max() ?? 0
+        let selected = hovered.flatMap { d in slots.last { $0 <= d } }
+        return VStack(alignment: .leading, spacing: NX.Space.m) {
+            SectionTitle(title: weekly ? L("Weekly trend") : L("Daily trend")) {
+                HStack(spacing: 30) {
+                    QuietTabs(title: L("Metric"), selection: $metric, options: ManualUsageMetric.allCases.map { ($0, L($0.rawValue)) })
+                    QuietTabs(title: L("Range"), selection: $weekly, options: [(false, L("Daily")), (true, L("Weekly"))])
+                }
             }
-        }
-        return Card {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                CardHeader(weekly ? L("Weekly trend") : L("Daily trend"), symbol: "chart.bar.fill") {
-                    Picker("", selection: $metric) { ForEach(ManualUsageMetric.allCases) { Text(L($0.rawValue)).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    Picker("", selection: $weekly) { Text(L("Daily")).tag(false); Text(L("Weekly")).tag(true) }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                FlowLayout(spacing: NX.Space.m) {
-                    ForEach(Array(tools.enumerated()), id: \.element) { i, t in LegendSwatch(color: NX.series(i), label: t).fixedSize() }
-                }
-                if rows.isEmpty {
-                    Text(L("No data in this period.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary).frame(height: 200)
-                } else {
-                    Chart(rows) { u in
-                        BarMark(x: .value(L("Date"), u.day, unit: weekly ? .weekOfYear : .day), y: .value(L(metric.rawValue), value(u)))
+            if rows.isEmpty {
+                Text(L("No data in this period.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            } else {
+                Chart {
+                    ForEach(rows) { u in
+                        BarMark(x: .value(L("Date"), u.day, unit: unit), y: .value(L(metric.rawValue), value(u)), width: weekly ? .fixed(30) : .fixed(16))
                             .foregroundStyle(by: .value(L("Tool"), u.tool))
-                            .cornerRadius(2)
+                            .opacity(selected == nil || selected == Calendar.current.dateInterval(of: unit, for: u.day)?.start ? 1 : 0.4)
+                            .cornerRadius(3)
                     }
-                    .chartForegroundStyleScale(domain: tools, range: tools.indices.map { NX.series($0) })
-                    .chartLegend(.hidden)
-                    .chartYAxis {
-                        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
-                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
-                            AxisValueLabel { if let d = v.as(Double.self) { Text(NXFormat.compact(d)).font(.system(size: 10)) } }
-                        }
-                    }
-                    .chartXAxis {
-                        AxisMarks(values: .automatic(desiredCount: 8)) { _ in
-                            AxisValueLabel(format: .nxDateTime.month(.abbreviated).day()).font(.system(size: 10))
-                        }
-                    }
-                    .frame(height: 220)
                 }
+                .chartForegroundStyleScale(domain: tools, range: tools.map { color($0, tools) })
+                .chartLegend(.hidden)
+                .chartXScale(domain: (slots.first ?? now)...(current?.end ?? now))
+                .chartYScale(domain: 0...(highest > 0 ? highest * 1.06 : 1))
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
+                        AxisValueLabel { if let d = v.as(Double.self) { Text(NXFormat.compact(d)).font(.system(size: 10)).foregroundStyle(NX.textTertiary) } }
+                    }
+                }
+                .chartXAxis {
+                    let step = weekly ? 2 : 5
+                    AxisMarks(values: slots.enumerated().filter { (count - 1 - $0.offset) % step == 0 }.map { slotMiddle($0.element, unit) }) { v in
+                        AxisValueLabel(anchor: .top) {
+                            if let d = v.as(Date.self) {
+                                Text(NXFormat.day(Calendar.current.dateInterval(of: unit, for: d)?.start ?? d)).font(.system(size: 10)).foregroundStyle(NX.textTertiary).fixedSize()
+                            }
+                        }
+                    }
+                }
+                .chartPointer($hovered, mark: selected.map { slotMiddle($0, unit) }, gap: weekly ? 23 : 16) { tip(rows, at: selected ?? now, unit: unit, tools: tools) }
+                .frame(height: 200)
             }
         }
     }
 
+    private func color(_ tool: String, _ tools: [String]) -> Color { tools.count > 1 ? NX.series(tools.firstIndex(of: tool) ?? 0) : NX.data }
+
+    private func value(_ u: DailyUsage) -> Double {
+        switch metric {
+        case .tokens: Double(u.tokens)
+        case .requests: Double(u.requests)
+        case .minutes: u.minutes
+        }
+    }
+
+    private func tip(_ rows: [DailyUsage], at start: Date, unit: Calendar.Component, tools: [String]) -> ChartTip {
+        let own = rows.filter { Calendar.current.dateInterval(of: unit, for: $0.day)?.start == start }
+        let written: (Double) -> String = { metric == .minutes ? NXFormat.duration($0 * 60) : NXFormat.compact($0) }
+        return ChartTip(
+            title: weekly ? L("Week of %@", NXFormat.day(start)) : NXFormat.longDay(start),
+            rows: own.isEmpty ? [(L("No records"), "", nil)] : own.map { ($0.tool, written(value($0)), color($0.tool, tools)) })
+    }
+
     // MARK: Quotas
 
-    private func quotasCard(now: Date) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                CardHeader(L("Quotas & resets"), symbol: "gauge.with.dots.needle.67percent") {
-                    Button(L("Add Quota…")) { editingQuota = AIQuota(tool: store.tools.first ?? "", label: "", provenance: .manualEntry) }.controlSize(.small)
-                }
-                if store.quotas.isEmpty {
-                    Text(L("No quotas tracked. Add one with the limit and reset schedule you know.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                }
-                ForEach(store.quotas) { q in
-                    QuotaRow(quota: q, now: now)
-                        .contentShape(Rectangle())
-                        .onTapGesture { editingQuota = q }
-                    if q.id != store.quotas.last?.id { Divider() }
-                }
+    private func quotas(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SectionTitle(title: L("Quotas & resets"), detail: "\(store.quotas.count)")
+            ForEach(store.quotas) { q in
+                Button { editQuota(q) } label: { QuotaRow(quota: q, now: now) }
+                    .buttonStyle(.plain)
+                    .hoverHighlight(radius: NX.Radius.small)
+                    .padding(.horizontal, -8)
             }
         }
     }
 
     // MARK: Records
 
-    private var recordsCard: some View {
-        Card(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                CardHeader(L("Records"), symbol: "list.bullet.rectangle", subtitle: L("%@ entries", store.records.count)) {
-                    Button(L("Delete Selected"), role: .destructive) { store.deleteRecords(selection); selection.removeAll() }
-                        .controlSize(.small).disabled(selection.isEmpty)
+    private var records: some View {
+        VStack(alignment: .leading, spacing: NX.Space.xs) {
+            SectionTitle(title: L("Records"), detail: "\(store.records.count)") {
+                if !selection.isEmpty {
+                    Button(L("Delete Selected"), role: .destructive) { store.deleteRecords(selection); selection.removeAll() }.buttonStyle(.quiet(NX.critical))
                 }
-                .padding(NX.Space.l)
-                Table(store.records.sorted { $0.date > $1.date }.prefix(500).map { $0 }, selection: $selection) {
-                    TableColumn(L("Date")) { r in Text(NXFormat.day(r.date)).monospacedDigit() }.width(70)
-                    TableColumn(L("Tool"), value: \.tool).width(min: 100, ideal: 140)
-                    TableColumn(L("Requests")) { r in Text(r.requests.map { NXFormat.integer($0) } ?? "—").monospacedDigit() }.width(70)
-                    TableColumn(L("Input")) { r in Text(r.inputTokens.map { NXFormat.compact(Double($0)) } ?? "—").monospacedDigit() }.width(70)
-                    TableColumn(L("Output")) { r in Text(r.outputTokens.map { NXFormat.compact(Double($0)) } ?? "—").monospacedDigit() }.width(70)
-                    TableColumn(L("Minutes")) { r in Text(r.activeMinutes.map { NXFormat.number($0, digits: 0) } ?? "—").monospacedDigit() }.width(60)
-                    TableColumn(L("Source")) { r in ProvenanceBadge(provenance: r.provenance) }.width(90)
-                    TableColumn(L("Note"), value: \.note)
+            }
+            // A list, not a table, because a table draws lines between its rows.
+            VStack(spacing: 0) {
+                RecordCells(
+                    date: Text(L("Date")), tool: Text(L("Tool")), requests: Text(L("Requests")), input: Text(L("Input")), output: Text(L("Output")), minutes: Text(L("Minutes")),
+                    source: Text(L("Source")), note: Text(L("Note"))
+                )
+                .font(NX.Font.caption).foregroundStyle(NX.textTertiary).frame(height: 26)
+                List(store.records.sorted { $0.date > $1.date }.prefix(500), selection: $selection) { r in
+                    RecordCells(
+                        date: Text(NXFormat.day(r.date)).foregroundStyle(NX.textSecondary), tool: Text(r.tool), requests: count(r.requests), input: count(r.inputTokens), output: count(r.outputTokens),
+                        minutes: Text(r.activeMinutes.map { NXFormat.number($0, digits: 0) } ?? "—"), source: Text(r.provenance.title).foregroundStyle(NX.textSecondary),
+                        note: Text(r.note).foregroundStyle(NX.textSecondary)
+                    )
+                    .font(NX.Font.callout).frame(height: 28)
+                    .listRowSeparator(.hidden).listRowInsets(EdgeInsets())
                 }
+                .listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 28)
                 .contextMenu(forSelectionType: UUID.self) { ids in
-                    Button(L("Edit…")) { if let id = ids.first, let r = store.records.first(where: { $0.id == id }) { editingRecord = r } }
+                    Button(L("Edit…")) { if let id = ids.first, let r = store.records.first(where: { $0.id == id }) { editRecord(r) } }
                     Button(L("Delete"), role: .destructive) { store.deleteRecords(ids) }
                 } primaryAction: { ids in
-                    if let id = ids.first, let r = store.records.first(where: { $0.id == id }) { editingRecord = r }
+                    if let id = ids.first, let r = store.records.first(where: { $0.id == id }) { editRecord(r) }
                 }
-                .frame(height: 320)
+                .frame(height: min(336, CGFloat(store.records.count) * 28 + 4))
+                .padding(.horizontal, -8)
             }
         }
     }
+
+    private func count(_ n: Int?) -> Text { Text(n.map { NXFormat.compact(Double($0)) } ?? "—") }
 }
 
+/// One line of the records, or their headings.
+private struct RecordCells: View {
+    var date, tool, requests, input, output, minutes, source, note: Text
+
+    var body: some View {
+        HStack(spacing: NX.Space.m) {
+            date.frame(width: 80, alignment: .leading)
+            tool.frame(maxWidth: .infinity, alignment: .leading)
+            requests.frame(width: 60, alignment: .trailing)
+            input.frame(width: 60, alignment: .trailing)
+            output.frame(width: 60, alignment: .trailing)
+            minutes.frame(width: 52, alignment: .trailing)
+            source.frame(width: 96, alignment: .leading).padding(.leading, NX.Space.l)
+            note.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .monospacedDigit().lineLimit(1)
+    }
+}
+
+/// A quota the user entered: what it is, how much is used, what is left of it.
 struct QuotaRow: View {
     var quota: AIQuota
     var now: Date
 
     var body: some View {
         let remaining = AIUsageMath.remaining(quota, now: now)
-        HStack(alignment: .top, spacing: NX.Space.l) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: NX.Space.xl) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(quota.tool).font(NX.Font.bodyMedium)
-                    ProvenanceBadge(provenance: quota.provenance)
+                    Text(quota.tool).font(NX.Font.body)
+                    Text(quota.label).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
-                Text(quota.label).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 9))
-                    Text(quota.reset.title)
-                    if let next = AIUsageMath.nextReset(quota.reset, after: now) { Text("· " + L("next %@", NXFormat.relative(next, now: now))) }
-                }
-                .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+                Text(schedule).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
-            .frame(width: 280, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(L("Used %@ of %@ %@", quota.used.map { NXFormat.number($0) } ?? "?", quota.limit.map { NXFormat.number($0) } ?? "?", quota.unit))
-                        .font(NX.Font.callout).monospacedDigit()
-                    Spacer()
-                    remainingLabel(remaining)
-                }
+                Text(L("Used %@ of %@ %@", quota.used.map { NXFormat.number($0) } ?? "?", quota.limit.map { NXFormat.number($0) } ?? "?", quota.unit))
+                    .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                 switch remaining {
                 case .known(_, let f), .userTracked(_, let f):
-                    MeterBar(fraction: 1 - f, color: f < 0.15 ? NX.critical : (f < 0.35 ? NX.warning : NX.accent), height: 6)
+                    MeterBar(fraction: 1 - f, color: f < 0.15 ? NX.critical : (f < 0.35 ? NX.warning : NX.data))
                 case .unknown:
-                    MeterBar(fraction: nil, height: 6)
+                    MeterBar(fraction: nil)
                 }
-                if !quota.note.isEmpty { Text(quota.note).font(NX.Font.caption).foregroundStyle(NX.textTertiary) }
             }
+            .frame(width: 200)
+            left(remaining).frame(width: 124, alignment: .trailing)
         }
-        .padding(.vertical, 4)
+        .monospacedDigit().lineLimit(1)
+        .padding(.horizontal, 8).frame(minHeight: 48)
+        .contentShape(Rectangle())
+        .help(quota.note.isEmpty ? quota.provenance.explanation : quota.note)
     }
 
-    @ViewBuilder
-    private func remainingLabel(_ r: QuotaRemaining) -> some View {
-        switch r {
-        case .known(let rem, _):
-            Text(L("%@ remaining (official)", NXFormat.number(rem))).font(NX.Font.captionMedium)
-        case .userTracked(let rem, _):
-            Text(L("%@ remaining (by your entries)", NXFormat.number(rem))).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
-        case .unknown(let reason):
-            Label(AIUsageMath.isOutdated(quota, now: now) ? L("Reset since; update the used amount") : L("Remaining unknown"), systemImage: "questionmark.circle").font(NX.Font.caption).foregroundStyle(NX.textTertiary).help(reason)
+    private var schedule: String {
+        quota.reset.title + (AIUsageMath.nextReset(quota.reset, after: now).map { " · " + L("next %@", NXFormat.relative($0, now: now)) } ?? "")
+    }
+
+    /// The figure, and on whose word it stands.
+    private func left(_ r: QuotaRemaining) -> some View {
+        let (value, basis): (String, String) =
+            switch r {
+            case .known(let rem, _): (L("%@ left", NXFormat.number(rem)), L("official"))
+            case .userTracked(let rem, _): (L("%@ left", NXFormat.number(rem)), L("by your entries"))
+            case .unknown(let reason): ("—", AIUsageMath.isOutdated(quota, now: now) ? L("Reset since; update the used amount") : reason)
+            }
+        return VStack(alignment: .trailing, spacing: 1) {
+            Text(value).font(NX.Font.body)
+            Text(basis).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
         }
     }
 }

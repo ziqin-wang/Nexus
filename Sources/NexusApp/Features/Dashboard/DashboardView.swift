@@ -2,24 +2,44 @@ import SwiftUI
 import Charts
 import NexusCore
 
+/// The state of everything at a glance: one strip of readings, what needs a decision, then each module in
+/// a few lines. No figure stands in two places.
 struct DashboardView: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
+    @State private var width: CGFloat = 1_040
 
-    private var visibleCards: [DashboardCard] {
+    /// Two columns, but narrow ones: rows take a second line instead of cutting names off.
+    private var narrow: Bool { width < 928 && TwoColumns.columns(for: width) == 2 }
+
+    /// The cards the user has switched on, in their order. Cards about the same things are drawn as one,
+    /// where the first of them stands.
+    private var parts: [DashboardCard] {
+        var parts = [DashboardCard]()
+        for card in shown {
+            switch card {
+            case .vitals where parts.contains(.health), .health where parts.contains(.vitals), .gpu where parts.contains(.fleet), .fleet where parts.contains(.gpu): continue
+            case .attention where container.attentionItems().isEmpty: continue
+            default: parts.append(card)
+            }
+        }
+        return parts
+    }
+
+    private var shown: [DashboardCard] {
         container.settings.dashboardCards.filter { $0.visible && container.settings.isEnabled($0.card.module) }.map(\.card)
     }
 
     var body: some View {
         @Bindable var router = router
-        Page {
+        Page(maxWidth: 1120, spacing: NX.Space.l) {
             header
-            DashboardGrid(spacing: NX.Space.l) {
-                ForEach(visibleCards) { card in
-                    cardView(card)
-                        .layoutValue(key: DashboardSpan.self, value: card.span)
+            TwoColumns {
+                ForEach(parts) { card in
+                    part(card).layoutValue(key: FullWidth.self, value: [.health, .vitals, .attention].contains(card))
                 }
             }
+            .offeredWidth($width)
         }
         .navigationTitle(L("Dashboard"))
         .toolbar {
@@ -47,204 +67,159 @@ struct DashboardView: View {
                 Text(headline).font(NX.Font.body).foregroundStyle(NX.textSecondary)
             }
         }
-        .padding(.bottom, NX.Space.xs)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func cardView(_ card: DashboardCard) -> some View {
+    private func part(_ card: DashboardCard) -> some View {
         switch card {
-        case .health: HealthCard()
-        case .vitals: VitalsCard()
-        case .attention: AttentionCard()
-        case .fleet: FleetCard()
-        case .gpu: GPUCapacityCard()
-        case .network: NetworkHealthCard()
-        case .research: ResearchCard()
-        case .subscriptions: RenewalsCard()
-        case .aiUsage: AIUsageCard()
-        case .events: RecentEventsCard()
+        case .health, .vitals: ReadingStrip(shown: shown)
+        case .attention: AttentionSection()
+        case .fleet, .gpu: FleetSection(shown: shown, narrow: narrow)
+        case .network: NetworkSection()
+        case .research: ResearchSection(narrow: narrow)
+        case .subscriptions: RenewalsSection()
+        case .aiUsage: AIUsageSection()
+        case .events: RecentEventsSection()
         }
     }
 }
 
-/// Header for a dashboard card with a jump link to its module.
-struct DashCardHeader: View {
+/// A part of the dashboard that lies directly on the page. Its title opens the module it is about.
+struct DashSection<Content: View>: View {
     var title: String
-    var symbol: String
     var module: AppModule
-    var simulated = false
+    var detail: String?
+    @ViewBuilder var content: Content
     @Environment(Router.self) private var router
 
     var body: some View {
-        CardHeader(title, symbol: symbol) {
-            HStack(spacing: 6) {
-                if simulated { SimulatedBadge() }
+        VStack(alignment: .leading, spacing: NX.Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: NX.Space.s) {
                 Button { router.open(module) } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Text(title).font(NX.Font.sectionTitle)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(NX.textTertiary)
+                    }
+                    .padding(.horizontal, 7).frame(height: 26).contentShape(Rectangle())
                 }
-                .buttonStyle(.quiet)
-                .help(L("Open %@", module.title))
-                .accessibilityLabel(L("Open %@", module.title))
+                .buttonStyle(.plain).hoverHighlight(radius: NX.Radius.small).padding(.horizontal, -7)
+                .help(L("Open %@", module.title)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let detail { Text(detail).font(NX.Font.callout).foregroundStyle(NX.textTertiary).monospacedDigit().lineLimit(1) }
             }
+            content
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// MARK: - Health
+// MARK: - Readings
 
-struct HealthCard: View {
+/// This Mac, the servers, their GPUs and the network, one figure each. A click opens the module.
+struct ReadingStrip: View {
+    /// The cards that are switched on. What one of them already says is left out here.
+    let shown: [DashboardCard]
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
-    var body: some View {
-        let w = container.workspace
-        let net = w.network.glance(now: .now)
-        let gpu = w.servers.gpuSummary
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("System health"), symbol: "heart.text.square", module: .dashboard)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: NX.Space.l, alignment: .leading)], alignment: .leading, spacing: NX.Space.m) {
-                    let cpu = container.local.latest?.cpu.value?.total ?? 0
-                    tile(L("This Mac"), value: container.local.latest?.cpu.value.map { NXFormat.percent($0.total) } ?? "—", detail: L("CPU · %@", memoryText),
-                         tone: cpu >= 0.95 ? .critical : cpu >= 0.85 ? .warning : nil, module: .localMonitor)
-                    tile(L("Servers"), value: "\(w.servers.onlineCount)/\(w.servers.monitored.count)", detail: w.servers.monitored.isEmpty ? L("Not monitored") : w.servers.offlineCount > 0 ? L("%@ offline", w.servers.offlineCount) : L("online"),
-                         tone: w.servers.offlineCount > 0 ? .critical : nil, module: .servers)
-                    tile(L("GPUs"), value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", detail: gpu.total > 0 ? L("busy · %@ idle", gpu.idle) : L("none reporting"),
-                         tone: nil, module: .servers)
-                    tile(L("Network"), value: net.latency.map { NXFormat.milliseconds($0) } ?? net.overview.link?.kind.title ?? "—", detail: net.verdict.title,
-                         tone: [.warning, .critical].contains(net.verdict.level.tone) ? net.verdict.level.tone : nil, module: .network)
-                    tile(L("Experiments"), value: "\(w.research.running.count)", detail: L("running"), tone: nil, module: .research)
-                    tile(L("Renewals"), value: "\(w.subscriptions.upcoming(days: 7).count)", detail: L("within 7 days"), tone: nil, module: .subscriptions)
-                }
-            }
-        }
+    private struct Cell: Identifiable {
+        let id: String, module: AppModule, value: String
+        var fraction: Double?, color: Color = NX.data, detail: String?, tone: Tone?, help = ""
     }
-
-    private var memoryText: String {
-        guard let m = container.local.latest?.memory.value else { return L("Memory —") }
-        return L("Memory %@", NXFormat.percent(m.usedFraction))
-    }
-
-    /// Colour appears only when something is wrong.
-    private func tile(_ title: String, value: String, detail: String, tone: Tone?, module: AppModule) -> some View {
-        Button { router.open(module) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                HStack(spacing: 5) {
-                    Text(value).font(NX.Font.metricM).contentTransition(.numericText())
-                    if let tone { Image(systemName: tone.symbol).font(.system(size: 11)).foregroundStyle(tone.color) }
-                }
-                Text(detail).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverHighlight(radius: NX.Radius.small)
-        .padding(-6)
-        .accessibilityLabel("\(title): \(value), \(detail)")
-    }
-}
-
-// MARK: - Vitals
-
-struct VitalsCard: View {
-    @Environment(AppContainer.self) private var container
 
     var body: some View {
-        let local = container.local
-        let snap = local.latest
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("This Mac"), symbol: "laptopcomputer", module: .localMonitor)
-                HStack(alignment: .top, spacing: NX.Space.s) {
-                    vital(L("CPU"), fraction: snap?.cpu.value?.total, detail: snap.map { L("%@ cores", $0.system.logicalCores) },
-                          color: Tone.load(snap?.cpu.value?.total, warn: 0.85), reason: snap?.cpu.unavailableReason)
-                    vital(L("Memory"), fraction: snap?.memory.value?.usedFraction, detail: snap?.memory.value.map { L("Pressure: %@", $0.pressure.title) },
-                          color: Tone.load(snap?.memory.value?.usedFraction, warn: 0.9), reason: snap?.memory.unavailableReason)
-                    vital(L("Disk"), fraction: snap?.disk.value?.usedFraction, detail: snap?.disk.value.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) },
-                          color: Tone.load(snap?.disk.value?.usedFraction, warn: 0.85), reason: snap?.disk.unavailableReason)
-                    vital(L("Battery"), fraction: snap?.battery.value?.level, detail: snap?.battery.value?.state.title,
-                          color: batteryColor(snap?.battery.value), reason: snap?.battery.unavailableReason)
+        Card {
+            CardColumns(minimum: 96, spacing: NX.Space.xl, lineSpacing: 18, fillsLastRow: false) {
+                ForEach(cells) { c in
+                    Button { router.open(c.module) } label: {
+                        Reading(label: c.id, value: c.value, fraction: c.fraction, color: c.color, detail: c.detail ?? " ", tone: c.tone, keepsBarSpace: true)
+                            .padding(8).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).hoverHighlight(radius: NX.Radius.small).padding(-8)
+                    .help([c.help, L("Open %@", c.module.title)].filter { !$0.isEmpty }.joined(separator: "\n"))
                 }
             }
         }
     }
 
-    private func batteryColor(_ b: BatterySample?) -> Color {
-        guard let b, b.state == .discharging, b.level < 0.2 else { return NX.data }
-        return NX.critical
+    private var cells: [Cell] { (shown.contains(.vitals) ? mac : []) + (shown.contains(.health) ? rest : []) }
+
+    private var mac: [Cell] {
+        let snap = container.local.latest
+        let cpu = snap?.cpu.value?.total, memory = snap?.memory.value, disk = snap?.disk.value
+        func cell(_ title: String, _ fraction: Double?, _ detail: String?, _ color: Color, _ reason: UnavailableReason?) -> Cell {
+            Cell(id: title, module: .localMonitor, value: fraction.map { NXFormat.percent($0) } ?? "—", fraction: fraction ?? 0, color: color, detail: detail ?? reason?.title, help: reason?.explanation ?? "")
+        }
+        var cells = [
+            cell(L("CPU of This Mac"), cpu, snap.map { L("%@ cores", $0.system.logicalCores) }, Tone.load(cpu, warn: 0.85), snap?.cpu.unavailableReason),
+            cell(L("Memory"), memory?.usedFraction, memory.map { L("Pressure: %@", $0.pressure.title) }, Tone.load(memory?.usedFraction, warn: 0.9), snap?.memory.unavailableReason),
+            cell(L("Disk"), disk?.usedFraction, disk.map { L("%@ free", NXFormat.bytes($0.available, style: .file)) }, Tone.load(disk?.usedFraction, warn: 0.85), snap?.disk.unavailableReason),
+        ]
+        // A Mac without a battery has nothing to say about it.
+        if let b = snap?.battery.value { cells.append(cell(L("Battery"), b.level, b.state.title, b.state == .discharging && b.level < 0.2 ? NX.critical : NX.data, nil)) }
+        return cells
     }
 
-    /// How full each resource is, as a ring: readable at a glance and without an axis to explain.
-    private func vital(_ title: String, fraction: Double?, detail: String?, color: Color, reason: UnavailableReason?) -> some View {
-        VStack(spacing: NX.Space.s) {
-            RingGauge(fraction: fraction, color: color, lineWidth: 7) {
-                Text(fraction.map { NXFormat.percent($0) } ?? "—").font(NX.Font.metricS).contentTransition(.numericText())
-                    .foregroundStyle(fraction == nil ? NX.textTertiary : NX.textPrimary)
-            }
-            .frame(width: 68, height: 68)
-            .padding(.bottom, 2)
-            VStack(spacing: 1) {
-                Text(title).font(NX.Font.captionMedium)
-                Text(detail ?? reason?.title ?? " ").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-            }
-            .lineLimit(1).minimumScaleFactor(0.85)
+    private var rest: [Cell] {
+        let w = container.workspace, s = container.settings, servers = w.servers, gpu = servers.gpuSummary
+        var cells = [Cell]()
+        if !shown.contains(.vitals), let snap = container.local.latest {
+            let cpu = snap.cpu.value?.total
+            cells.append(
+                Cell(
+                    id: L("CPU of This Mac"), module: .localMonitor, value: cpu.map { NXFormat.percent($0) } ?? "—", fraction: cpu ?? 0, color: Tone.load(cpu, warn: 0.85),
+                    detail: snap.memory.value.map { L("Memory %@", NXFormat.percent($0.usedFraction)) }))
         }
-        .frame(maxWidth: .infinity)
-        .help(reason?.explanation ?? "")
-        .accessibilityElement(children: .combine)
+        if s.isEnabled(.servers), !servers.servers.isEmpty {
+            let online = servers.onlineCount, all = servers.monitored.count, offline = servers.offlineCount
+            cells.append(
+                Cell(
+                    id: L("Servers"), module: .servers, value: all > 0 ? "\(online)/\(all)" : "—", fraction: all > 0 ? Double(online) / Double(all) : 0,
+                    detail: all == 0 ? L("Not monitored") : offline > 0 ? L("%@ offline", offline) : L("online"), tone: offline > 0 ? .critical : nil))
+            if servers.servers.contains(where: { !(servers.runtime[$0.id]?.latest?.gpus.isEmpty ?? true) }) {
+                cells.append(
+                    Cell(
+                        id: L("GPUs"), module: .servers, value: gpu.total > 0 ? "\(gpu.busy)/\(gpu.total)" : "—", fraction: gpu.total > 0 ? Double(gpu.busy) / Double(gpu.total) : 0,
+                        detail: gpu.total > 0 ? L("busy · %@ idle", gpu.idle) : L("none reporting")))
+            }
+        }
+        if s.isEnabled(.network) {
+            let net = w.network.glance(now: .now), tone = net.verdict.level.tone
+            cells.append(
+                Cell(
+                    id: L("Network"), module: .network, value: net.latency.map { NXFormat.milliseconds($0) } ?? net.overview.link?.kind.title ?? "—", detail: net.verdict.title,
+                    tone: [.warning, .critical].contains(tone) ? tone : nil))
+        }
+        // Where the page says more about these, a bare count is not worth a place.
+        if s.isEnabled(.research), !shown.contains(.research) {
+            cells.append(Cell(id: L("Experiments"), module: .research, value: "\(w.research.running.count)", detail: L("running")))
+        }
+        if s.isEnabled(.subscriptions), !shown.contains(.subscriptions) {
+            cells.append(Cell(id: L("Renewals"), module: .subscriptions, value: "\(w.subscriptions.upcoming(days: 7).count)", detail: L("within 7 days")))
+        }
+        return cells
     }
 }
 
 // MARK: - Attention
 
-struct AttentionCard: View {
+/// Absent as long as nothing needs attention; the line under the date says so.
+struct AttentionSection: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
     var body: some View {
         let items = container.attentionItems()
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.s) {
-                DashCardHeader(title: L("Needs attention"), symbol: "exclamationmark.bubble", module: .notifications)
-                if items.isEmpty {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle").font(.system(size: 18, weight: .light)).foregroundStyle(NX.goodText)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("Nothing needs attention")).font(NX.Font.bodyMedium)
-                            Text(L("Only enabled sources with recent data contribute to health.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                        }
-                    }
-                    .padding(.vertical, NX.Space.m)
-                } else {
-                    VStack(spacing: 2) {
-                        ForEach(items.prefix(6)) { item in
-                            Button { router.open(item.module) } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: Tone(item.severity).symbol).foregroundStyle(Tone(item.severity).color).font(.system(size: 12, weight: .semibold)).frame(width: 16)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(item.title).font(NX.Font.bodyMedium).lineLimit(1)
-                                        Text(item.detail).font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Text(item.module.title).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverHighlight()
-                        }
-                        if items.count > 6 {
-                            Text(L("+%@ more", items.count - 6)).font(NX.Font.caption).foregroundStyle(NX.textTertiary).padding(.leading, 34)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 2) {
+            SectionTitle(title: L("Needs attention"))
+            ForEach(items.prefix(6)) { item in
+                AttentionRow(symbol: Tone(item.severity).symbol, color: Tone(item.severity).color, subject: item.title, sentence: item.detail, open: { router.open(item.module) }) {
+                    Text(item.module.title).font(NX.Font.callout).foregroundStyle(NX.textTertiary)
                 }
+            }
+            if items.count > 6 {
+                Button(L("+%@ more", items.count - 6)) { router.open(.notifications) }.buttonStyle(.quiet).padding(.leading, 31)
             }
         }
     }
@@ -252,79 +227,111 @@ struct AttentionCard: View {
 
 // MARK: - Fleet
 
-struct FleetCard: View {
+/// Every server in one line, its GPUs as small columns.
+struct FleetSection: View {
+    let shown: [DashboardCard]
+    var narrow = false
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
     var body: some View {
         let store = container.workspace.servers
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.s) {
-                DashCardHeader(title: L("Server fleet"), symbol: "server.rack", module: .servers, simulated: store.isSimulated)
-                if store.servers.isEmpty {
-                    EmptyStateView(symbol: "server.rack", title: L("No servers"), message: L("Add a Linux server to monitor CPU, memory and GPUs.")) {
-                        Button(L("Add Server")) { router.open(.servers); router.newItemRequest += 1 }
-                    }
-                } else {
-                    VStack(spacing: 2) {
-                        ForEach(store.servers) { s in
-                            FleetRow(server: s, runtime: store.runtime[s.id] ?? ServerRuntime())
-                                .contentShape(Rectangle())
-                                .onTapGesture { router.openServer(s.id) }
-                                .hoverHighlight()
-                        }
+        DashSection(title: L("Server fleet"), module: .servers, detail: shown.contains(.gpu) ? gpus(store.gpuSummary) : nil) {
+            if store.servers.isEmpty {
+                VStack(alignment: .leading, spacing: NX.Space.s) {
+                    Text(L("Add a Linux server to monitor CPU, memory and GPUs.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+                    Button(L("Add Server")) { router.open(.servers); router.newItemRequest += 1 }.buttonStyle(.quiet(NX.accent)).padding(.horizontal, -7)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(store.servers) { s in
+                        Button { router.openServer(s.id) } label: { FleetRow(server: s, runtime: store.runtime[s.id] ?? ServerRuntime(), showsLoad: shown.contains(.fleet), narrow: narrow) }
+                            .buttonStyle(.plain).hoverHighlight(radius: NX.Radius.small).padding(.horizontal, -8)
                     }
                 }
+                .padding(.vertical, -4)
             }
         }
+    }
+
+    /// All GPUs together. How many are busy stands in the strip above, if that is shown.
+    private func gpus(_ g: ServerStore.GPUFleetSummary) -> String? {
+        guard g.total > 0 else { return nil }
+        return [
+            shown.contains(.health) ? nil : L("GPUs %@/%@ busy", g.busy, g.total),
+            g.averageUtilization.map { L("Utilisation %@", NXFormat.percent($0 / 100)) },
+            g.memoryTotalMiB > 0 ? L("VRAM %@", NXFormat.percent(g.memoryUsedMiB / g.memoryTotalMiB)) : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
 struct FleetRow: View {
     var server: ServerConfig
     var runtime: ServerRuntime
+    /// CPU and memory. Without them there is room for larger columns.
+    var showsLoad = true
+    /// The figures go below the name.
+    var narrow = false
 
     var body: some View {
-        let snap = runtime.latest
         let online = runtime.state.isOnline
-        HStack(spacing: NX.Space.m) {
+        HStack(alignment: narrow ? .firstTextBaseline : .center, spacing: narrow ? 10 : NX.Space.l) {
             StatusDot(tone: ServerStateBadge(state: runtime.state).tone).help(runtime.state.title)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(server.name).font(NX.Font.body)
-                Text(!online ? runtime.state.title : snap.map { L("%@ cores · %@", $0.cpuCores ?? 0, NXFormat.bytes($0.memoryTotal)) } ?? server.host)
-                    .font(NX.Font.caption).foregroundStyle(online ? NX.textTertiary : NX.textSecondary)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            miniMeter(L("CPU"), online ? snap?.cpuUsage : nil, Tone.load(snap?.cpuUsage, warn: 0.9))
-            miniMeter(L("MEM"), online ? snap?.memoryFraction : nil, Tone.load(snap?.memoryFraction, warn: 0.9))
-            HStack(spacing: 2) {
-                if let gpus = snap?.gpus, online, !gpus.isEmpty {
-                    ForEach(gpus) { g in
-                        GPUCell(utilization: g.utilization, memory: g.memoryFraction).frame(width: 8, height: 18)
-                    }
-                } else {
-                    Text(online ? L("No GPU") : "—").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+            if narrow {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .firstTextBaseline, spacing: NX.Space.m) { name; Spacer(minLength: 0); about.layoutPriority(1) }
+                    HStack(spacing: NX.Space.l) { load }
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 1) { name; about }.frame(maxWidth: .infinity, alignment: .leading)
+                load
             }
-            .frame(width: 84, alignment: .leading)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .lineLimit(1)
+        .padding(.horizontal, 8).frame(height: narrow ? 62 : 46)
+        .contentShape(Rectangle())
         .opacity(online || runtime.state == .connecting ? 1 : 0.75)
         .accessibilityElement(children: .combine)
     }
 
-    private func miniMeter(_ label: String, _ v: Double?, _ c: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(label).font(NX.Font.micro).foregroundStyle(NX.textTertiary)
-                Spacer()
-                Text(v.map { NXFormat.percent($0) } ?? "—").font(NX.Font.captionMedium).monospacedDigit()
-            }
-            MeterBar(fraction: v, color: c, height: 4)
+    private var name: some View { Text(server.name).font(NX.Font.body).help(server.name) }
+
+    /// What the machine has, or why nothing is known of it.
+    private var about: some View {
+        let online = runtime.state.isOnline
+        return Text(!online ? runtime.state.title : runtime.latest.map { L("%@ cores · %@", $0.cpuCores ?? 0, NXFormat.bytes($0.memoryTotal)) } ?? server.host)
+            .font(NX.Font.caption).foregroundStyle(online ? NX.textTertiary : NX.textSecondary)
+    }
+
+    @ViewBuilder private var load: some View {
+        let snap = runtime.latest, online = runtime.state.isOnline
+        if showsLoad {
+            meter(L("CPU"), online ? snap?.cpuUsage : nil)
+            meter(L("Memory"), online ? snap?.memoryFraction : nil)
         }
-        .frame(width: 72)
+        HStack(spacing: showsLoad ? 2 : 3) {
+            if let gpus = snap?.gpus, online, !gpus.isEmpty {
+                ForEach(gpus) { g in
+                    GPUCell(utilization: g.utilization, memory: g.memoryFraction, radius: showsLoad ? 2 : 3).frame(width: showsLoad ? 8 : 16, height: showsLoad ? 20 : 24)
+                }
+            } else {
+                Text(online ? L("No GPU") : "—").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+            }
+        }
+        .frame(width: showsLoad ? 78 : 150, alignment: .leading)
+    }
+
+    private func meter(_ label: String, _ v: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).foregroundStyle(NX.textTertiary)
+                Spacer(minLength: 2)
+                Text(v.map { NXFormat.percent($0) } ?? "—").monospacedDigit()
+            }
+            .font(NX.Font.caption)
+            MeterBar(fraction: v, color: Tone.load(v, warn: 0.9), height: 4)
+        }
+        .frame(maxWidth: narrow ? .infinity : 72)
     }
 }
 
@@ -367,91 +374,41 @@ struct ServerStateBadge: View {
     }
 }
 
-// MARK: - GPU capacity
-
-struct GPUCapacityCard: View {
-    @Environment(AppContainer.self) private var container
-    @Environment(Router.self) private var router
-
-    var body: some View {
-        let store = container.workspace.servers
-        let summary = store.gpuSummary
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("GPU capacity"), symbol: "square.grid.3x3.fill", module: .servers, simulated: store.isSimulated)
-                HStack(spacing: NX.Space.xl) {
-                    MetricBlock(label: L("GPUs reporting"), value: "\(summary.total)")
-                    MetricBlock(label: L("Busy"), value: "\(summary.busy)")
-                    MetricBlock(label: L("Idle"), value: "\(summary.idle)")
-                    MetricBlock(label: L("Avg utilisation"), value: summary.averageUtilization.map { "\(Int($0.rounded()))" } ?? "—", unit: "%")
-                    MetricBlock(label: L("VRAM in use"), value: summary.memoryTotalMiB > 0 ? NXFormat.percent(summary.memoryUsedMiB / summary.memoryTotalMiB) : "—")
-                    Spacer()
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(store.servers.filter { !(store.runtime[$0.id]?.latest?.gpus.isEmpty ?? true) }) { s in
-                        let rt = store.runtime[s.id] ?? ServerRuntime()
-                        HStack(spacing: NX.Space.m) {
-                            Text(s.name).font(NX.Font.callout).frame(width: 110, alignment: .leading).lineLimit(1)
-                            HStack(spacing: 3) {
-                                ForEach(rt.latest?.gpus ?? []) { g in
-                                    GPUCell(utilization: rt.state.isOnline ? g.utilization : nil, memory: g.memoryFraction, radius: 4)
-                                        .frame(width: 22, height: 26)
-                                }
-                            }
-                            if !rt.state.isOnline { StatusPill(tone: .critical, text: L("stale"), compact: true) }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture { router.openServer(s.id) }
-                    }
-                    Text(L("The height of each column is that GPU's utilisation.")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Network
 
-struct NetworkHealthCard: View {
+struct NetworkSection: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
     var body: some View {
-        let monitor = container.workspace.network
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.s) {
-                DashCardHeader(title: L("Network"), symbol: "network", module: .network, simulated: monitor.isSimulated)
-                NetworkCardBody(monitor: monitor, now: .now) { router.openNetwork(episode: $0) }
-            }
+        DashSection(title: L("Network"), module: .network) {
+            NetworkCardBody(monitor: container.workspace.network, now: .now) { router.openNetwork(episode: $0) }
         }
     }
 }
 
 // MARK: - Research
 
-struct ResearchCard: View {
+struct ResearchSection: View {
+    var narrow = false
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
     var body: some View {
         let store = container.workspace.research, agenda = store.agenda()
         let due = Array((agenda.today + agenda.soon).prefix(3))
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("Research"), symbol: "flask", module: .research, simulated: store.simulated)
-                if due.isEmpty && agenda.running.isEmpty {
-                    Text(L("Nothing due and nothing running.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                }
-                if !due.isEmpty {
-                    VStack(spacing: 2) { ForEach(due) { TodoRow(todo: $0.todo, project: $0.project, showProject: true) } }.padding(.vertical, -2)
-                }
-                if !agenda.running.isEmpty {
-                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        VStack(alignment: .leading, spacing: NX.Space.s) {
-                            ForEach(agenda.running.prefix(due.isEmpty ? 4 : 2)) { t in
-                                Button { router.openTask(t, in: store) } label: { running(t, now: ctx.date) }.buttonStyle(.plain)
-                            }
+        DashSection(title: L("Research"), module: .research) {
+            if due.isEmpty && agenda.running.isEmpty {
+                Text(L("Nothing due and nothing running.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            }
+            if !due.isEmpty {
+                VStack(spacing: 2) { ForEach(due) { TodoRow(todo: $0.todo, project: $0.project, showProject: true, narrow: narrow) } }.padding(.vertical, -4).padding(.trailing, -7)
+            }
+            if !agenda.running.isEmpty {
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    VStack(alignment: .leading, spacing: NX.Space.m) {
+                        ForEach(agenda.running.prefix(due.isEmpty ? 4 : 2)) { t in
+                            Button { router.openTask(t, in: store) } label: { running(t, now: ctx.date) }.buttonStyle(.plain)
                         }
                     }
                 }
@@ -461,13 +418,13 @@ struct ResearchCard: View {
 
     private func running(_ t: ResearchTask, now: Date) -> some View {
         let progress = t.estimatedProgress(now: now)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(t.name).font(NX.Font.callout).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(NXFormat.duration(t.runtime(now: now), units: 1) + (progress.map { " · ~\(NXFormat.percent($0))" } ?? "")).font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit()
             }
-            if progress != nil { MeterBar(fraction: progress, height: 3) }
+            if progress != nil { MeterBar(fraction: progress, height: 4) }
         }
         .contentShape(Rectangle())
         .help(L("Progress is estimated from elapsed vs. expected time."))
@@ -476,174 +433,166 @@ struct ResearchCard: View {
 
 // MARK: - Renewals
 
-struct RenewalsCard: View {
+struct RenewalsSection: View {
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
 
     var body: some View {
         let store = container.workspace.subscriptions
         let upcoming = store.upcoming(days: 30), summary = store.summary(rates: container.settings.exchangeRates)
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("Subscriptions"), symbol: "creditcard", module: .subscriptions, simulated: false)
-                if summary.activeCount + summary.trialCount > 0 {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(NXFormat.currency(summary.monthly, code: summary.currency)).font(NX.Font.metricL).lineLimit(1).minimumScaleFactor(0.7)
-                        Text(L("per month")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    }
+        DashSection(title: L("Subscriptions"), module: .subscriptions) {
+            if summary.activeCount + summary.trialCount > 0 {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(NXFormat.currency(summary.monthly, code: summary.currency)).font(NX.Font.metricL).minimumScaleFactor(0.7)
+                    Text(L("per month")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
-                ChargeStrip(days: 14, now: container.now) { router.openSubscription($0) }.padding(.horizontal, -NX.Space.s)
-                if upcoming.isEmpty {
-                    Text(L("Nothing renews in the next 30 days.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                }
-                VStack(spacing: 2) {
-                    ForEach(upcoming.prefix(3)) { u in
-                        Button { router.openSubscription(u.id) } label: {
-                            HStack(spacing: 8) {
-                                Monogram(name: u.subscription.name, color: u.subscription.color, size: 20)
-                                Text(u.subscription.name).font(NX.Font.callout).lineLimit(1)
-                                Spacer(minLength: 4)
-                                Text(NXFormat.due(u.date)).font(NX.Font.caption).foregroundStyle(u.daysAway <= 3 ? NX.accent : NX.textTertiary)
-                                Text(NXFormat.currency(u.subscription.myPrice, code: u.subscription.currency)).font(NX.Font.callout).monospacedDigit().frame(minWidth: 58, alignment: .trailing)
-                            }
-                            .frame(minHeight: 28).padding(.horizontal, 6).contentShape(Rectangle())
+                .lineLimit(1)
+            }
+            ChargeStrip(days: 14, now: container.now, ground: false) { router.openSubscription($0) }
+            if upcoming.isEmpty {
+                Text(L("Nothing renews in the next 30 days.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            }
+            VStack(spacing: 0) {
+                ForEach(upcoming.prefix(3)) { u in
+                    Button { router.openSubscription(u.id) } label: {
+                        HStack(spacing: 8) {
+                            Monogram(name: u.subscription.name, color: u.subscription.color, size: 20)
+                            Text(u.subscription.name).font(NX.Font.callout).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(NXFormat.due(u.date)).font(NX.Font.caption).foregroundStyle(u.daysAway <= 3 ? NX.accent : NX.textTertiary)
+                            Text(NXFormat.currency(u.subscription.myPrice, code: u.subscription.currency)).font(NX.Font.callout).monospacedDigit().frame(minWidth: 64, alignment: .trailing)
                         }
-                        .buttonStyle(.plain).hoverHighlight(radius: NX.Radius.small).padding(.horizontal, -6)
+                        .frame(height: 32).padding(.horizontal, 8).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain).hoverHighlight(radius: NX.Radius.small).padding(.horizontal, -8)
                 }
             }
+            .padding(.vertical, -4)
         }
     }
 }
 
 // MARK: - AI usage
 
-struct AIUsageCard: View {
+struct AIUsageSection: View {
     @Environment(AppContainer.self) private var container
     @State private var pointed: Date?
 
     var body: some View {
-        let usage = container.usage
-        if usage.hasStatistics {
-            automatic(usage)
-        } else {
-            manual
-        }
+        if container.usage.hasStatistics { automatic(container.usage) } else { manual }
     }
 
-    /// Local statistics: today's API-equivalent cost, 14 days by tool, live state.
+    /// Local statistics: what today would have cost through the API, and the last 14 days by tool.
     private func automatic(_ usage: LocalUsageStore) -> some View {
         let today = UsageDashboard(usage.snapshot, range: .today, now: container.now)
         let month = UsageDashboard(usage.snapshot, range: .days30, now: container.now)
         let from = month.slots.suffix(14).first ?? month.first
         let points = month.points(.cost).filter { $0.start >= from }
+        let tools = month.sources.filter { s in points.contains { $0.source == s && $0.value > 0 } }
         let latest = usage.snapshot.coverage.values.compactMap(\.last).max()
-        return Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
+        let color: (LocalSource) -> Color = { tools.count > 1 ? $0.color : NX.data }
+        let day = pointed.flatMap { at in month.slots.last { $0 <= at } }
+        return DashSection(title: L("AI usage"), module: .aiUsage, detail: latest.map { L("Latest event %@", NXFormat.relative($0, now: container.now)) }) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(NXFormat.cost(today.totals)).font(NX.Font.metricL)
                     Text(L("API-equivalent cost today")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    Spacer(minLength: 4)
-                    if usage.watching, let latest {
-                        TimelineView(.periodic(from: .now, by: 5)) { context in
-                            HStack(spacing: 4) {
-                                Circle().fill(NX.good).frame(width: 6, height: 6)
-                                Text(NXFormat.relative(latest, now: context.date))
-                            }
-                            .font(NX.Font.caption).foregroundStyle(NX.good)
-                        }
-                    }
                 }
-                Text(caption(today, month: month)).font(NX.Font.caption).foregroundStyle(NX.textSecondary).monospacedDigit().lineLimit(1)
-                Chart(points) { p in
-                    BarMark(x: .value("Day", p.start, unit: .day), y: .value("Cost", p.value), width: .ratio(0.55))
-                        .foregroundStyle(by: .value("Tool", p.source.rawValue))
-                        .opacity((pointed == nil || pointed == p.start ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
-                        .cornerRadius(3)
+                .lineLimit(1)
+                .help(L("API list prices, not a bill or remaining quota."))
+                // Breaks between facts, never within one.
+                FlowLayout(spacing: 4, lineSpacing: 2) {
+                    let facts = facts(today)
+                    ForEach(facts.indices, id: \.self) { i in Text(facts[i] + (i < facts.count - 1 ? " ·" : "")).fixedSize() }
                 }
-                .chartForegroundStyleScale(domain: month.sources.map(\.rawValue), range: month.sources.map(\.color))
-                .chartXAxis {
-                    AxisMarks(values: [12, 8, 4, 0].compactMap { Calendar.current.date(byAdding: .hour, value: 12 - $0 * 24, to: Calendar.current.startOfDay(for: .now)) }) { v in
-                        AxisValueLabel(anchor: .top) {
-                            if let d = v.as(Date.self) { Text(Calendar.current.isDateInToday(d) ? L("Today") : NXFormat.day(d)).font(.system(size: 10)).foregroundStyle(NX.textTertiary) }
-                        }
-                    }
-                }
-                .chartYAxis(.hidden)
-                .chartLegend(.hidden)
-                .chartOverlay { proxy in
-                    GeometryReader { geo in
-                        Rectangle().fill(.clear).contentShape(Rectangle()).onContinuousHover { phase in
-                            guard case .active(let p) = phase, let frame = proxy.plotFrame,
-                                  let date = proxy.value(atX: p.x - geo[frame].minX, as: Date.self) else { pointed = nil; return }
-                            let day = Calendar.current.startOfDay(for: date)
-                            pointed = points.contains { $0.start == day } ? day : nil
-                        }
-                    }
-                }
-                .frame(height: 84)
-                .accessibilityLabel(L("Cost per day, last 14 days"))
-                FlowLayout(spacing: 12) {
-                    ForEach(month.sources, id: \.self) { s in
+                .font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit()
+                .accessibilityElement(children: .combine)
+            }
+            Chart(points) { p in
+                BarMark(x: .value("Day", p.start, unit: .day), y: .value("Cost", p.value), width: .ratio(0.5))
+                    .foregroundStyle(by: .value("Tool", p.source.rawValue))
+                    .opacity((day == nil || day == p.start ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
+                    .cornerRadius(3)
+            }
+            .chartForegroundStyleScale(domain: month.sources.map(\.rawValue), range: month.sources.map(color))
+            .chartXAxis { dayNames }
+            .chartYAxis(.hidden)
+            .chartLegend(.hidden)
+            .chartPointer($pointed, mark: day.map { slotMiddle($0, .day) }, gap: 20) { month.tip(at: day ?? month.now, .cost, tools: tools, width: 170, color: color) }
+            .frame(height: 96)
+            .accessibilityLabel(L("Cost per day, last 14 days"))
+            // One tool alone needs no key: its sum stands above.
+            if tools.count > 1 {
+                FlowLayout(spacing: 14) {
+                    ForEach(tools, id: \.self) { s in
                         HStack(spacing: 5) {
                             SourceSwatch(source: s)
-                            Text(s.rawValue)
-                            Text(NXFormat.cost(today.bySource[s] ?? UsageTotals())).fontWeight(.semibold)
+                            Text(s.rawValue).foregroundStyle(NX.textSecondary)
+                            Text(NXFormat.cost(today.bySource[s] ?? UsageTotals())).fontWeight(.medium)
                         }
                         .fixedSize()
                     }
                 }
                 .font(NX.Font.caption).monospacedDigit()
-                Text(L("API list prices, not a bill or remaining quota.")).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
             }
         }
     }
 
-    /// Today in one line, or the day under the pointer.
-    private func caption(_ today: UsageDashboard, month: UsageDashboard) -> String {
-        if let pointed {
-            let parts = month.sources.map { ($0, month.totals(at: pointed, $0)) }.filter { $0.1.spent > 0 }
-            let estimate = parts.map(\.1.estimatedCost).reduce(0, +)
-            return ([NXFormat.longDay(pointed), NXFormat.usd(parts.map(\.1.cost).reduce(0, +))] + (estimate > 0 ? [L("plus %@ estimated", "≈ " + NXFormat.usd(estimate))] : [])
-                    + (parts.count > 1 ? parts.map { "\($0.0.rawValue) \(NXFormat.cost($0.1))" } : [])).joined(separator: " · ")
+    /// Every fourth day, counted back from today, so that today always has its name.
+    @AxisContentBuilder private var dayNames: some AxisContent {
+        AxisMarks(values: [12, 8, 4, 0].compactMap { Calendar.current.date(byAdding: .hour, value: 12 - $0 * 24, to: Calendar.current.startOfDay(for: .now)) }) { v in
+            AxisValueLabel(anchor: .top) {
+                if let d = v.as(Date.self) { Text(Calendar.current.isDateInToday(d) ? L("Today") : NXFormat.day(d)).font(.system(size: 10)).foregroundStyle(NX.textTertiary).fixedSize() }
+            }
         }
-        return L("New tokens %@ · %@ requests", NXFormat.tokens(today.totals.newTokens, atLeast: today.totals.atLeast.new), NXFormat.integer(today.totals.requests))
-            + (NXFormat.estimate(today.totals).map { " · " + L("plus %@ estimated", $0) } ?? "")
-            + (today.costChangeText.map { " · " + L("vs yesterday %@", $0) } ?? "")
     }
 
-    /// Without local collection: manually entered records, as before.
+    /// What else there is to say about today.
+    private func facts(_ today: UsageDashboard) -> [String] {
+        [
+            L("New tokens %@ · %@ requests", NXFormat.tokens(today.totals.newTokens, atLeast: today.totals.atLeast.new), NXFormat.integer(today.totals.requests)),
+            NXFormat.estimate(today.totals).map { L("plus %@ estimated", $0) },
+            today.costChangeText.map { L("vs yesterday %@", $0) },
+        ].compactMap { $0 }
+    }
+
+    /// Without local collection: the records the user entered.
     private var manual: some View {
         let store = container.workspace.ai
         let daily = AIUsageMath.daily(store.records, days: 14, now: container.now)
         let tools = Array(Set(daily.map(\.tool))).sorted()
-        return Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.m) {
-                DashCardHeader(title: L("AI usage"), symbol: "sparkles", module: .aiUsage, simulated: false)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    let today = daily.filter { Calendar.current.isDateInToday($0.day) }
-                    Text(today.isEmpty ? "—" : NXFormat.compact(Double(today.map(\.tokens).reduce(0,+)))).font(NX.Font.metricL)
+        let colors = Dictionary(uniqueKeysWithValues: tools.enumerated().map { ($1, tools.count > 1 ? NX.series($0) : NX.data) })
+        let today = daily.filter { Calendar.current.isDateInToday($0.day) }
+        let shown = pointed.map { at in daily.filter { Calendar.current.isDate($0.day, inSameDayAs: at) } } ?? []
+        let midnight = Calendar.current.startOfDay(for: container.now)
+        let ends = [-13, 1].map { Calendar.current.date(byAdding: .day, value: $0, to: midnight) ?? midnight }
+        return DashSection(title: L("AI usage"), module: .aiUsage) {
+            if daily.isEmpty {
+                Text(L("No usage recorded.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(today.isEmpty ? "—" : NXFormat.compact(Double(today.map(\.tokens).reduce(0, +)))).font(NX.Font.metricL)
                     Text(L("tokens today")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
-                if daily.isEmpty {
-                    Text(L("No usage recorded.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                } else {
-                    Chart(daily) { d in
-                        BarMark(x: .value("Day", d.day, unit: .day), y: .value("Tokens", d.tokens))
-                            .foregroundStyle(by: .value("Tool", d.tool))
-                            .cornerRadius(2)
-                    }
-                    .chartForegroundStyleScale(domain: tools, range: tools.indices.map { NX.series($0) })
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
-                    .chartLegend(.hidden)
-                    .frame(height: 64)
-                    FlowLayout(spacing: 8) {
-                        ForEach(Array(tools.enumerated()), id: \.element) { i, t in LegendSwatch(color: NX.series(i), label: t).fixedSize() }
-                    }
+                .help(L("Local and entered figures; not provider quota."))
+                Chart(daily) { d in
+                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("Tokens", d.tokens), width: .ratio(0.5))
+                        .foregroundStyle(by: .value("Tool", d.tool))
+                        .opacity(shown.isEmpty || d.day == shown[0].day ? 1 : 0.4)
+                        .cornerRadius(3)
                 }
-                Text(L("Local and entered figures; not provider quota.")).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+                .chartForegroundStyleScale(domain: tools, range: tools.map { colors[$0] ?? NX.data })
+                .chartXScale(domain: ends[0]...ends[1])
+                .chartXAxis { dayNames }
+                .chartYAxis(.hidden)
+                .chartLegend(.hidden)
+                .chartPointer($pointed, mark: shown.first.map { slotMiddle($0.day, .day) }, gap: 20) {
+                    ChartTip(title: shown.first.map { NXFormat.longDay($0.day) } ?? "", rows: shown.map { ($0.tool, NXFormat.compact(Double($0.tokens)), tools.count > 1 ? colors[$0.tool] : nil) }, width: 150)
+                }
+                .frame(height: 96)
+                if tools.count > 1 {
+                    FlowLayout(spacing: 14) { ForEach(tools, id: \.self) { LegendSwatch(color: colors[$0] ?? NX.data, label: $0).fixedSize() } }
+                }
             }
         }
     }
@@ -651,43 +600,32 @@ struct AIUsageCard: View {
 
 // MARK: - Events
 
-struct RecentEventsCard: View {
+struct RecentEventsSection: View {
     @Environment(AppContainer.self) private var container
 
     var body: some View {
-        let events = container.workspace.events.events.prefix(6)
-        Card(fillHeight: true) {
-            VStack(alignment: .leading, spacing: NX.Space.s) {
-                DashCardHeader(title: L("Recent events"), symbol: "clock.arrow.circlepath", module: .notifications)
-                if events.isEmpty {
-                    Text(L("No events yet. Alerts and state changes will appear here.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                }
-                ForEach(Array(events)) { e in
-                    EventRow(event: e, compact: true)
-                }
+        let events = container.workspace.events.events.prefix(5)
+        DashSection(title: L("Recent events"), module: .notifications) {
+            if events.isEmpty {
+                Text(L("No events yet. Alerts and state changes will appear here.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
             }
+            VStack(spacing: 0) { ForEach(Array(events)) { row($0) } }.padding(.vertical, -4)
         }
     }
-}
 
-struct EventRow: View {
-    var event: NexusEvent
-    var compact = false
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: event.category.symbol).font(.system(size: compact ? 11 : 13)).foregroundStyle(event.severity == .info ? NX.textSecondary : Tone(event.severity).color).frame(width: 18, height: compact ? 16 : 20)
+    private func row(_ e: NexusEvent) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: e.category.symbol).font(.system(size: 11)).foregroundStyle(e.severity == .info ? NX.textTertiary : Tone(e.severity).color).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(event.displayTitle).font(compact ? NX.Font.callout : NX.Font.bodyMedium).fontWeight(event.isRead ? .regular : .semibold).lineLimit(1)
-                    if event.simulated && !compact { SimulatedBadge() }
-                }
-                Text(event.displayMessage).font(NX.Font.caption).foregroundStyle(NX.textSecondary).lineLimit(compact ? 1 : 2)
+                Text(e.displayTitle).font(NX.Font.callout).fontWeight(e.isRead ? .regular : .medium)
+                Text(e.displayMessage).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
             Spacer(minLength: 4)
-            Text(NXFormat.relative(event.date)).font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize()
+            Text(NXFormat.relative(e.date)).font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize()
         }
-        .padding(.vertical, compact ? 2 : 4)
+        .lineLimit(1)
+        .frame(height: 40)
+        .help(e.displayTitle + "\n" + e.displayMessage)
         .accessibilityElement(children: .combine)
     }
 }
@@ -714,10 +652,7 @@ struct DashboardCustomizer: View {
                                 if let i = s.dashboardCards.firstIndex(where: { $0.card == config.card }) { s.dashboardCards[i].visible = v }
                             }
                         })) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(config.card.title)
-                                Text(config.card.span == 2 ? L("Wide card") : L("Compact card")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-                            }
+                            Text(config.card.title)
                         }
                         .toggleStyle(.checkbox)
                     }

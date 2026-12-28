@@ -16,108 +16,45 @@ extension LocalSource {
   }
 }
 
+extension UsageTotals {
+  /// A total in the metric of a chart. An estimate stands beside the known cost, never in it.
+  func text(_ metric: UsageMetric) -> String {
+    switch metric {
+    case .cost: [NXFormat.cost(self), NXFormat.estimate(self)].compactMap { $0 }.joined(separator: " + ")
+    case .newTokens: NXFormat.tokens(newTokens, atLeast: atLeast.new)
+    case .allTokens: NXFormat.tokens(allTokens, atLeast: atLeast.all)
+    }
+  }
+}
+
+extension UsageDashboard {
+  /// What each tool used in the day or hour that is pointed at, and all of them together.
+  @MainActor func tip(at start: Date, _ metric: UsageMetric, tools: [LocalSource], width: CGFloat = 190, color: (LocalSource) -> Color) -> ChartTip {
+    let used = tools.map { ($0, totals(at: start, $0)) }
+    var rows = used.map { (name: $0.0.rawValue, value: $0.1.text(metric), color: Optional(color($0.0))) }
+    if used.count > 1 {
+      let known = used.map { $0.1.value(metric) }.reduce(0, +), estimate = metric == .cost ? used.map(\.1.estimatedCost).reduce(0, +) : 0
+      let sums = [
+        known > 0 || estimate == 0 ? metric == .cost ? NXFormat.usd(Decimal(known)) : NXFormat.compact(known) : nil,
+        estimate > 0 ? "≈ " + NXFormat.usd(estimate) : nil,
+      ]
+      rows.append((L("Total"), sums.compactMap { $0 }.joined(separator: " + "), nil))
+    }
+    return ChartTip(title: hourly ? NXFormat.dateTime(start) : NXFormat.longDay(start), rows: rows, width: width)
+  }
+}
+
 /// "A, B, C" with the reader's own comma.
 func listed(_ names: [String]) -> String { names.dropFirst().reduce(names.first ?? "") { L("%@, %@", $0, $1) } }
 
 /// The model as the tables name it.
 func modelName(_ id: String) -> String { id == "unknown" ? L("Not recognized") : id }
 
-/// Which tool to look at: side by side while they are few, a menu once they are many.
-struct SourcePicker: View {
-  let sources: [LocalSource]
-  @Binding var source: LocalSource?
+/// A square of colour that stands inside a line of text.
+func swatch(_ color: Color) -> Text { Text(Image(systemName: "square.fill")).font(.system(size: 8)).foregroundStyle(color).baselineOffset(1) + Text("  ") }
 
-  var body: some View {
-    let picker = Picker(L("Source"), selection: $source) {
-      Text(L("All sources")).tag(LocalSource?.none)
-      ForEach(sources, id: \.self) { Text($0.rawValue).tag(LocalSource?.some($0)) }
-    }
-    .labelsHidden().fixedSize()
-    if sources.count > 3 { picker.pickerStyle(.menu) } else { picker.pickerStyle(.segmented) }
-  }
-}
-
-/// Three parts in one row: the first and the last at its ends, the middle one next to either of them.
-/// Where they do not fit side by side, the middle part moves to lines of its own below.
-///
-/// Each part exists once. `ViewThatFits` builds all of them again for every arrangement it tries. With a
-/// system control among them, aligned by its text, every layout pass then asks for another one, until macOS
-/// ends the app.
-struct FoldingRow: Layout {
-  var alignment: VerticalAlignment = .center
-  /// Where the middle part stands while there is only one row.
-  var middle: HorizontalEdge = .leading
-  var spacing = NX.Space.m
-  var lineSpacing = NX.Space.s
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    plan(proposal.width, subviews).size
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    for (part, frame) in zip(subviews, plan(bounds.width, subviews).frames) {
-      part.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
-    }
-  }
-
-  private func plan(_ offered: CGFloat?, _ parts: Subviews) -> (size: CGSize, frames: [CGRect]) {
-    guard parts.count == 3 else { return (.zero, []) }
-    let first = parts[0].dimensions(in: .unspecified), between = parts[1].dimensions(in: .unspecified)
-    let besides = first.width + spacing + (between.width > 0 ? between.width + spacing : 0)
-    let shortest = parts[2].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-    let width = offered ?? besides + parts[2].sizeThatFits(.unspecified).width
-    let folded = between.width > 0 && besides + shortest > width
-    let last = parts[2].dimensions(in: ProposedViewSize(width: folded ? shortest : max(shortest, width - besides), height: nil))
-
-    let row = folded ? [first, last] : [first, between, last]
-    let ascent = row.map { $0[alignment] }.max() ?? 0, height = ascent + (row.map { $0.height - $0[alignment] }.max() ?? 0)
-    func frame(_ part: ViewDimensions, at x: CGFloat) -> CGRect { CGRect(x: x, y: ascent - part[alignment], width: part.width, height: part.height) }
-
-    let start = frame(first, at: 0), end = frame(last, at: width - last.width)
-    if folded {
-      let size = parts[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
-      let below = CGRect(origin: CGPoint(x: 0, y: height + lineSpacing), size: size)
-      return (CGSize(width: width, height: below.maxY), [start, below, end])
-    }
-    var beside = frame(between, at: middle == .leading ? first.width + spacing : end.minX - spacing - between.width)
-    beside.size.width += 1  // a rounding error must not wrap the last word
-    return (CGSize(width: width, height: height), [start, beside, end])
-  }
-}
-
-/// An offer in one line: what there is, what it needs, and one button to accept it.
-struct UsageOffer<Extra: View>: View {
-  let symbol: String, title: String, message: String, accept: String
-  var action: () -> Void
-  @ViewBuilder var extra: Extra
-
-  var body: some View {
-    HStack(alignment: .center, spacing: NX.Space.m) {
-      Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(NX.accent)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title).font(NX.Font.bodyMedium)
-        Text(message).font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: 0)
-      extra
-      Button(accept, action: action).buttonStyle(.borderedProminent)
-    }
-    .padding(.horizontal, NX.Space.l).padding(.vertical, NX.Space.m)
-    .background(NX.selection, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
-  }
-}
-
-/// Colors of the token kinds. Cache reads are muted so new usage stands out.
 enum TokenKind: CaseIterable {
   case fresh, writes, output, cached
-  var color: Color {
-    switch self {
-    case .fresh: NX.series(6)
-    case .writes: NX.series(3)
-    case .output: NX.series(2)
-    case .cached: NX.unknown.opacity(0.45)
-    }
-  }
   var title: String {
     switch self {
     case .fresh: L("New input")
@@ -126,33 +63,41 @@ enum TokenKind: CaseIterable {
     case .cached: L("Cache read")
     }
   }
+  /// The sum, and what is known of it when some log leaves the count out.
+  func count(in t: UsageTotals) -> (sum: Int?, atLeast: Int) {
+    switch self {
+    case .fresh: (t.fresh, t.atLeast.fresh)
+    case .writes: (t.writes, t.atLeast.writes)
+    case .output: (t.output, t.atLeast.output)
+    case .cached: (t.cached, t.atLeast.cached)
+    }
+  }
 }
 
-/// Horizontal bar of token kinds in proportion; kinds with no value are skipped.
-struct TokenMixBar: View {
-  var parts: [(TokenKind, Int?)]
-  var height: CGFloat = 6
+/// Kinds of tokens with their amounts, each with a bar for its part of them all.
+struct TokenMix: View {
+  let totals: UsageTotals
+  let kinds: [TokenKind]
 
   var body: some View {
-    let values = parts.compactMap { kind, value in value.map { (kind, max(0, $0)) } }
-    let total = values.map(\.1).reduce(0, +)
-    GeometryReader { geo in
-      HStack(spacing: total > 0 ? 1 : 0) {
-        if total == 0 {
-          Rectangle().fill(NX.track)
-        } else {
-          ForEach(values.filter { $0.1 > 0 }, id: \.0) { kind, value in
-            Rectangle().fill(kind.color)
-              .frame(width: max(1, (geo.size.width - CGFloat(values.count - 1)) * CGFloat(value) / CGFloat(total)))
+    let parts = kinds.map { ($0, $0.count(in: totals)) }
+    let all = parts.map { Double($0.1.sum ?? $0.1.atLeast) }.reduce(0, +)
+    VStack(spacing: 11) {
+      ForEach(parts, id: \.0) { kind, n in
+        let share = all > 0 ? Double(n.sum ?? n.atLeast) / all : 0
+        VStack(spacing: 5) {
+          HStack(spacing: NX.Space.s) {
+            Text(kind.title).foregroundStyle(NX.textSecondary)
+            Spacer(minLength: NX.Space.s)
+            Text(NXFormat.tokens(n.sum, atLeast: n.atLeast)).fontWeight(.medium)
+            Text(NXFormat.percent(share)).foregroundStyle(NX.textTertiary).frame(width: 32, alignment: .trailing)
           }
+          MeterBar(fraction: share > 0 ? share : nil)
         }
+        .accessibilityElement(children: .combine)
       }
     }
-    .frame(height: height)
-    .clipShape(Capsule())
-    .accessibilityElement()
-    .accessibilityLabel(
-      values.map { "\($0.0.title) \(NXFormat.compact(Double($0.1)))" }.joined(separator: ", "))
+    .font(NX.Font.callout).monospacedDigit().lineLimit(1)
   }
 }
 
@@ -165,91 +110,112 @@ struct SourceSwatch: View {
   }
 }
 
-/// Live / catch-up / uncertain chip of one recorded call.
-struct CaptureChip: View {
-  var detail: UsageDetail
-  var body: some View {
-    let (text, tone, help): (String, Tone, String) =
-      detail.uncertain
-      ? (L("Uncertain"), .warning, L("Its starting state could not be verified. Listed, not counted."))
-      : detail.live
-        ? (L("Live event"), .good, L("Captured within 120 seconds of being written"))
-        : (L("Catch-up"), .neutral, L("Read by a catch-up pass or after a restart"))
-    Text(text)
-      .font(NX.Font.captionMedium)
-      .foregroundStyle(tone == .neutral ? NX.textTertiary : tone.color)
-      .lineLimit(1)
-      .padding(.horizontal, tone == .neutral ? 0 : 7)
-      .padding(.vertical, 2)
-      .background(tone == .neutral ? .clear : tone.color.opacity(0.13), in: Capsule())  // only what is worth noticing gets a pill
-      .help(help)
-  }
-}
-
-/// One-line collection status at the top of the page: live state, latest event, files, prices and
-/// a data quality pill that opens the quality tab.
-struct UsageStatusBar: View {
+/// How fresh the figures are. What else there is to know about the collection is a hover or a click away.
+struct UsagePulse: View {
   let store: LocalUsageStore
   let prices: PriceUpdater
-  var openPrices: () -> Void
-  var openQuality: () -> Void
+  var open: () -> Void
 
   var body: some View {
     let data = store.snapshot
-    let total = data.coverage.values.map(\.total).reduce(0, +)
-    let complete = data.coverage.values.map(\.complete).reduce(0, +)
-    let doubtful = data.coverage.values.map(\.doubtful).reduce(0, +)
     let latest = data.coverage.values.compactMap(\.last).max()
-    let tone: Tone =
-      !store.enabled ? .paused : (store.error != nil ? .critical : (store.watching ? .good : .info))
-    HStack(spacing: 14) {
-      HStack(spacing: 8) {
-        StatusDot(tone: tone)
-        Text(
-          !store.enabled
-            ? L("Collection paused") : (store.watching ? L("Live log updates") : L("Incremental catch-up"))
-        )
-        .font(NX.Font.bodyMedium)
-        if !store.enabled {
-          Button(L("Resume")) { store.authorize(true) }.buttonStyle(.quiet(NX.accent))
-            .help(L("What is already recorded stays visible; new usage is not collected."))
-        }
-      }
-      if let latest {
+    let total = data.coverage.values.map(\.total).reduce(0, +), complete = data.coverage.values.map(\.complete).reduce(0, +)
+    let state = !store.enabled ? L("Collection paused") : store.watching ? L("Live log updates") : L("Incremental catch-up")
+    let facts = [
+      state, LP("%@ log file", "%@ log files", data.files),
+      prices.updating ? L("Updating prices…") : data.pricesUpdated.map { L("Prices updated %@", NXFormat.relative($0)) } ?? L("Built-in prices"),
+      total > 0 ? L("Reliable records %@", NXFormat.share(complete, of: total)) : nil,
+    ].compactMap { $0 }
+    Button(action: open) {
+      HStack(spacing: 6) {
+        StatusDot(tone: !store.enabled ? .paused : store.error != nil ? .critical : store.watching ? .good : .info, size: 7)
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          Text(L("Latest event %@", NXFormat.relative(latest, now: context.date)))
+          Text(latest.map { L("Latest event %@", NXFormat.relative($0, now: context.date)) } ?? state).monospacedDigit()
         }
-        .foregroundStyle(NX.textSecondary)
       }
-      Text(LP("%@ log file", "%@ log files", data.files)).foregroundStyle(NX.textSecondary)
-      if !data.version.isEmpty {
-        Button(action: openPrices) {
-          Text(prices.updating ? L("Updating prices…") : data.pricesUpdated.map { L("Prices updated %@", NXFormat.relative($0)) } ?? L("Built-in prices"))
-            .foregroundStyle(NX.textSecondary).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help(L("Open the prices tab"))
-      }
-      Spacer(minLength: 8)
-      if store.busy {
-        ProgressView().controlSize(.small)
-        Button(L("Cancel")) { store.cancel() }.controlSize(.small)
-      }
-      if total > 0 {
-        let qualityTone: Tone = doubtful > 0 || data.errors > 0 ? .warning : .good
-        Button(action: openQuality) {
-          HStack(spacing: 5) {
-            Image(systemName: qualityTone.symbol).font(.system(size: 11)).foregroundStyle(qualityTone.color)
-            Text(L("Reliable records %@", NXFormat.share(complete, of: total)))
+      .lineLimit(1).fixedSize()
+    }
+    .buttonStyle(.quiet).padding(.trailing, -7)
+    .help(facts.joined(separator: "\n"))
+  }
+}
+
+/// What keeps the figures from being complete, and offers that wait for an answer. Absent when there is
+/// nothing of the kind.
+struct UsageNotices: View {
+  let store: LocalUsageStore
+  let prices: PriceUpdater
+  /// Of the period shown. Nil outside the overview, where only the collection itself matters.
+  var totals: UsageTotals?
+  var show: (UsageTab) -> Void
+  @AppStorage("usage.furtherOfferClosed") private var offerClosed = false
+
+  private struct Item: Identifiable {
+    let id: String, symbol: String, color: Color, subject: String, sentence: String
+    var actions: [(title: String, accent: Bool, run: () -> Void)]
+  }
+
+  var body: some View {
+    let items = items
+    if !items.isEmpty {
+      VStack(alignment: .leading, spacing: 2) {
+        SectionTitle(title: L("Worth a Look"))
+        ForEach(items) { item in
+          AttentionRow(symbol: item.symbol, color: item.color, subject: item.subject, sentence: item.sentence) {
+            ForEach(item.actions, id: \.title) { a in Button(a.title, action: a.run).buttonStyle(.quiet(a.accent ? NX.accent : NX.textSecondary)).fixedSize() }
           }
-          .foregroundStyle(qualityTone == .good ? NX.textSecondary : qualityTone.color)
-          .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(L("Share of the records read so far. Use that no log mentions is not part of it."))
       }
     }
-    .font(NX.Font.callout)
-    .lineLimit(1)
+  }
+
+  private var items: [Item] {
+    var items = [Item]()
+    let data = store.snapshot
+    if !store.enabled, store.hasStatistics {
+      items.append(
+        Item(
+          id: "paused", symbol: "pause.circle", color: NX.paused, subject: L("Collection paused"), sentence: L("What is already recorded stays visible; new usage is not collected."),
+          actions: [(L("Resume"), true, { store.authorize(true) })]))
+    }
+    if let error = store.error {
+      items.append(Item(id: "error", symbol: "xmark.octagon", color: NX.critical, subject: error, sentence: "", actions: [(L("Catch up now"), true, { store.refresh() })]))
+    }
+    guard let t = totals else { return items }
+    if data.errors + data.unreadable > 0 {
+      items.append(
+        Item(
+          id: "unread", symbol: "exclamationmark.triangle", color: NX.warning, subject: L("Part of the logs could not be read"), sentence: L("The usage recorded there is missing here."),
+          actions: [(L("Details"), false, { show(.quality) })]))
+    }
+    if t.doubtful > 0 {
+      items.append(
+        Item(
+          id: "doubtful", symbol: "questionmark.circle", color: NX.warning, subject: L("%@ uncertain not counted", t.doubtful), sentence: L("Their figures cannot be verified yet."),
+          actions: [(L("Details"), false, { show(.quality) })]))
+    }
+    let missing = data.modelsWithoutPrice
+    if let first = missing.first, !prices.automatic {
+      items.append(
+        Item(
+          id: "prices", symbol: "tag", color: NX.accent,
+          subject: missing.count > 1 ? L("%@ models have no published price yet", missing.count) : first.price == nil ? L("No price known for %@", first.model) : L("%@ is priced by estimate", first.model),
+          sentence: L("Turn on price updates once, and new models are priced without updating the app."),
+          actions: [(L("Details"), false, { show(.prices) }), (L("Update Prices Automatically"), true, { prices.setAutomatic(true) })]))
+    } else if t.unpriced > t.doubtful {
+      items.append(
+        Item(
+          id: "unpriced", symbol: "tag", color: NX.warning, subject: LP("%@ request without a price", "%@ requests without a price", t.unpriced - t.doubtful), sentence: L("Not part of the cost."),
+          actions: [(L("Details"), false, { show(.prices) })]))
+    }
+    if store.enabled, !store.readsFurther, !offerClosed {
+      items.append(
+        Item(
+          id: "further", symbol: "square.stack.3d.up", color: NX.accent, subject: L("NEXUS can count more tools now"),
+          sentence: L("Claude Desktop, Gemini CLI, Antigravity and archived Codex sessions. Their logs are read only if you allow it."),
+          actions: [(L("Not Now"), false, { offerClosed = true }), (L("Allow"), true, { store.authorize(true, further: true) })]))
+    }
+    return items
   }
 }
 
@@ -286,24 +252,6 @@ struct UsageAuthorizationCard: View {
           if let error = store.error { Text(error).font(NX.Font.callout).foregroundStyle(NX.critical) }
         }
         .padding(.top, 2)
-      }
-    }
-  }
-}
-
-/// Offered once to whoever allowed Claude Code and Codex before other tools were supported.
-struct FurtherToolsOffer: View {
-  let store: LocalUsageStore
-  @AppStorage("usage.furtherOfferClosed") private var closed = false
-
-  var body: some View {
-    if store.enabled, !store.readsFurther, !closed {
-      UsageOffer(
-        symbol: "square.stack.3d.up", title: L("NEXUS can count more tools now"),
-        message: L("Claude Desktop, Gemini CLI, Antigravity and archived Codex sessions. Their logs are read only if you allow it."),
-        accept: L("Allow"), action: { store.authorize(true, further: true) }
-      ) {
-        Button(L("Not Now")) { closed = true }.buttonStyle(.quiet)
       }
     }
   }

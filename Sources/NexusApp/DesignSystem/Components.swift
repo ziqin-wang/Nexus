@@ -19,17 +19,23 @@ struct Card<Content: View>: View {
 }
 
 /// Cards side by side while each keeps at least `minimum` points, otherwise wrapped into fewer
-/// columns. Cards of one row share its height; a last, shorter row is stretched to the full width.
+/// columns. Cards of one row share its height; a last, shorter row is stretched to the full width
+/// unless `fillsLastRow` is off.
 struct CardColumns: Layout {
     var minimum: CGFloat
     var spacing: CGFloat = NX.Space.l
+    var lineSpacing: CGFloat?
+    var fillsLastRow = true
 
     private func rows(_ width: CGFloat, _ views: Subviews) -> [(size: CGSize, items: Range<Int>)] {
         guard !views.isEmpty, width.isFinite else { return [] }
-        let fit = max(1, min(views.count, Int((width + spacing) / (minimum + spacing))))
+        var fit = max(1, min(views.count, Int((width + spacing) / (minimum + spacing))))
+        // Seven in a grid stand as four and three, not as five and two.
+        if !fillsLastRow { fit = views.count.dividedUp(by: views.count.dividedUp(by: fit)) }
         return stride(from: 0, to: views.count, by: fit).map { start in
             let items = start..<min(start + fit, views.count)
-            let column = max(0, (width - spacing * CGFloat(items.count - 1)) / CGFloat(items.count))
+            let columns = CGFloat(fillsLastRow ? items.count : fit)
+            let column = max(0, (width - spacing * (columns - 1)) / columns)
             let height = items.map { views[$0].sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0
             return (CGSize(width: column, height: height), items)
         }
@@ -40,7 +46,7 @@ struct CardColumns: Layout {
         let ideal = minimum * CGFloat(subviews.count) + spacing * CGFloat(max(0, subviews.count - 1))
         let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? ideal
         let rows = rows(width, subviews)
-        return CGSize(width: width, height: rows.map(\.size.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
+        return CGSize(width: width, height: rows.map(\.size.height).reduce(0, +) + (lineSpacing ?? spacing) * CGFloat(max(0, rows.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -49,9 +55,13 @@ struct CardColumns: Layout {
             for (i, item) in row.items.enumerated() {
                 subviews[item].place(at: CGPoint(x: bounds.minX + CGFloat(i) * (row.size.width + spacing), y: y), proposal: ProposedViewSize(row.size))
             }
-            y += row.size.height + spacing
+            y += row.size.height + (lineSpacing ?? spacing)
         }
     }
+}
+
+private extension Int {
+    func dividedUp(by other: Int) -> Int { (self + other - 1) / other }
 }
 
 /// Title of a panel. The symbol is kept for callers but not drawn: the words say it already.

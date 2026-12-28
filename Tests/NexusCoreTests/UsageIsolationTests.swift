@@ -84,7 +84,7 @@ import Testing
   }
 
   /// `ViewThatFits` builds its content anew at every measurement. A system control in there asks for one
-  /// layout pass after the other, until macOS ends the app. `FoldingRow` holds each of its parts once.
+  /// layout pass after the other, until macOS ends the app. A row with controls folds by the width of its page instead.
   @Test func noSystemControlIsBuiltAnewWhileMeasuring() throws {
     var seen = 0
     for (name, text) in try Self.sources("NexusApp") {

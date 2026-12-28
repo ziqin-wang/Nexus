@@ -32,25 +32,36 @@ struct NotificationsView: View {
     }
 
     var body: some View {
-        Page(maxWidth: 980) {
-            statusBar
-            if filtered.isEmpty {
-                Card {
-                    EmptyStateView(symbol: "bell.slash", title: store.events.isEmpty ? L("No events yet") : L("Nothing matches these filters"),
-                                   message: L("Server outages, GPU idle time, network check failures, baseline changes, finished experiments, renewals and local resource alerts appear here."))
+        let prefs = container.settings.notifications
+        // What was asked for and does not happen is worth the top of the page, the rest is a note at its end.
+        let refused = prefs.systemNotifications && authorization == .denied
+        Page(maxWidth: 980, spacing: 28) {
+            VStack(alignment: .leading, spacing: NX.Space.m) {
+                HStack(spacing: NX.Space.l) {
+                    QuietTabs(title: L("Severity"), selection: $minimum, options: [(.info, L("All")), (.warning, L("Warnings+")), (.critical, L("Critical"))])
+                    Spacer(minLength: 0)
+                    QuietMenu(title: L("Category"), selection: $category, options: [(nil, L("All categories"))] + EventCategory.allCases.map { ($0, $0.title) })
+                    QuietMenu(title: L("Show unread only"), selection: $unreadOnly, options: [(false, L("All events")), (true, L("Unread only"))])
+                }
+                if refused {
+                    AttentionRow(symbol: "bell.slash", color: NX.warning, subject: L("macOS notifications are on"), sentence: L("Permission denied in System Settings.")) { settingsButton }
                 }
             }
+            if filtered.isEmpty {
+                EmptyStateView(symbol: "bell.slash", title: store.events.isEmpty ? L("No events yet") : L("Nothing matches these filters"),
+                               message: L("Server outages, GPU idle time, network check failures, baseline changes, finished experiments, renewals and local resource alerts appear here."))
+            }
             ForEach(grouped, id: \.0) { title, events in
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    SectionTitle(title: title, detail: LP("%@ event", "%@ events", events.count))
-                    Card(padding: 6) {
-                        VStack(spacing: 0) {
-                            ForEach(events) { e in
-                                EventListRow(event: e)
-                                if e.id != events.last?.id { Divider().padding(.leading, 49) }
-                            }
-                        }
-                    }
+                VStack(alignment: .leading, spacing: NX.Space.xs) {
+                    SectionTitle(title: title, detail: "\(events.count)")
+                    LazyVStack(spacing: 0) { ForEach(events) { EventListRow(event: $0) } }
+                }
+            }
+            if !refused {
+                HStack(alignment: .firstTextBaseline, spacing: NX.Space.s) {
+                    (Text(prefs.systemNotifications ? L("macOS notifications are on") : L("macOS notifications are off")).foregroundStyle(NX.textSecondary) + Text("  " + statusDetail(prefs)))
+                        .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
+                    settingsButton
                 }
             }
         }
@@ -58,22 +69,13 @@ struct NotificationsView: View {
         .navigationSubtitle(L("%@ unread", store.unreadCount))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Picker(L("Severity"), selection: $minimum) {
-                    Text(L("All")).tag(EventSeverity.info)
-                    Text(L("Warnings+")).tag(EventSeverity.warning)
-                    Text(L("Critical")).tag(EventSeverity.critical)
-                }
-                .pickerStyle(.segmented).fixedSize()
+                Button { store.markAllRead() } label: { Label(L("Mark All Read"), systemImage: "checkmark.circle") }.help(L("Mark All Read")).disabled(store.unreadCount == 0)
                 Menu {
-                    Button(L("All categories")) { category = nil }
+                    Button(L("Notification Settings…")) { router.open(.settings) }
                     Divider()
-                    ForEach(EventCategory.allCases) { c in
-                        Button { category = c } label: { if category == c { Label(c.title, systemImage: "checkmark") } else { Text(c.title) } }
-                    }
-                } label: { Label(category?.title ?? L("Category"), systemImage: "line.3.horizontal.decrease.circle") }
-                Toggle(isOn: $unreadOnly) { Label(L("Unread"), systemImage: "envelope.badge") }.help(L("Show unread only"))
-                Button { store.markAllRead() } label: { Label(L("Mark All Read"), systemImage: "checkmark.circle") }.disabled(store.unreadCount == 0)
-                Button(role: .destructive) { confirmClear = true } label: { Label(L("Clear"), systemImage: "trash") }.disabled(store.events.isEmpty)
+                    Button(L("Clear All") + "…", role: .destructive) { confirmClear = true }.disabled(store.events.isEmpty)
+                } label: { Label(L("More"), systemImage: "ellipsis") }
+                    .menuIndicator(.hidden)
             }
         }
         .confirmationDialog(L("Clear all events?"), isPresented: $confirmClear) {
@@ -82,19 +84,8 @@ struct NotificationsView: View {
         .task { authorization = await container.notificationAuthorization() }
     }
 
-    private var statusBar: some View {
-        let prefs = container.settings.notifications
-        return HStack(spacing: NX.Space.m) {
-            Image(systemName: prefs.systemNotifications ? "bell.badge.fill" : "bell.slash").foregroundStyle(prefs.systemNotifications ? NX.accent : NX.textTertiary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(prefs.systemNotifications ? L("macOS notifications are on") : L("macOS notifications are off")).font(NX.Font.bodyMedium)
-                Text(statusDetail(prefs)).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-            }
-            Spacer()
-            Button(L("Notification Settings…")) { router.open(.settings) }.controlSize(.small)
-        }
-        .padding(NX.Space.m)
-        .background(NX.surface, in: RoundedRectangle(cornerRadius: NX.Radius.card, style: .continuous))
+    private var settingsButton: some View {
+        Button(L("Notification Settings…")) { router.open(.settings) }.buttonStyle(.quiet(NX.accent)).fixedSize()
     }
 
     private func statusDetail(_ p: NotificationPreferences) -> String {
@@ -102,7 +93,6 @@ struct NotificationsView: View {
         var parts = [off == 0 ? L("Events are always recorded here.") : LP("%@ category is switched off and not recorded.", "%@ categories are switched off and not recorded.", off)]
         if p.systemNotifications {
             parts.append(L("Banners for %@ and above.", p.minimumSystemSeverity.title))
-            if authorization == .denied { parts.append(L("Permission denied in System Settings.")) }
             if authorization == .unavailable { parts.append(L("Unavailable outside the app bundle.")) }
         }
         if p.quietHours.enabled { parts.append(L("Quiet hours %@–%@.", Self.hm(p.quietHours.start), Self.hm(p.quietHours.end))) }
@@ -130,29 +120,33 @@ struct EventListRow: View {
     }
 
     var body: some View {
-        let store = container.workspace.events
-        HStack(alignment: .top, spacing: 10) {
-            Circle().fill(event.isRead ? Color.clear : NX.accent).frame(width: 7, height: 7).padding(.top, 10)
-            Image(systemName: event.category.symbol).font(.system(size: 14)).foregroundStyle(event.severity == .info ? NX.textSecondary : Tone(event.severity).color).frame(width: 24, height: 20)
+        let store = container.workspace.events, tone = Tone(event.severity)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: event.category.symbol).font(.system(size: 13)).foregroundStyle(event.severity == .info ? NX.textTertiary : tone.color).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(event.displayTitle).font(NX.Font.bodyMedium).fontWeight(event.isRead ? .regular : .semibold)
-                    if event.severity > .info { StatusPill(tone: Tone(event.severity), text: event.severity.title, compact: true) }
+                    Text(event.displayTitle).font(NX.Font.body).fontWeight(event.isRead ? .regular : .semibold).lineLimit(1)
                     if event.simulated { SimulatedBadge() }
                 }
                 Text(event.displayMessage).font(NX.Font.callout).foregroundStyle(NX.textSecondary).fixedSize(horizontal: false, vertical: true)
-                Text("\(event.category.title) · \(NXFormat.time(event.date))").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
-            Spacer()
-            Button { store.markRead([event.id]); router.open(module) } label: { Image(systemName: "arrow.up.right") }
-                .buttonStyle(.borderless).foregroundStyle(NX.textTertiary).help(L("Open %@", module.title))
-                .accessibilityLabel(L("Open %@", module.title))
+            Spacer(minLength: NX.Space.m)
+            HStack(alignment: .firstTextBaseline, spacing: NX.Space.s) {
+                if event.severity > .info { Text(event.severity.title).foregroundStyle(tone.color) }
+                Button(event.category.title) { store.markRead([event.id]); router.open(module) }
+                    .buttonStyle(.plain).foregroundStyle(NX.textSecondary).help(L("Open %@", module.title))
+                Text(NXFormat.time(event.date)).foregroundStyle(NX.textTertiary).monospacedDigit().frame(minWidth: 36, alignment: .trailing)
+            }
+            .font(NX.Font.caption).lineLimit(1).fixedSize()
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
+        .padding(8)
+        .overlay(alignment: .topLeading) {
+            if !event.isRead { Circle().fill(NX.accent).frame(width: 5, height: 5).offset(x: 3, y: 14).accessibilityLabel(L("Unread")) }
+        }
         .contentShape(Rectangle())
         .onTapGesture { store.markRead([event.id], read: true) }
-        .hoverHighlight()
+        .hoverHighlight(radius: NX.Radius.small)
+        .padding(.horizontal, -8)
         .contextMenu {
             Button(event.isRead ? L("Mark as Unread") : L("Mark as Read")) { store.markRead([event.id], read: !event.isRead) }
             Button(L("Open %@", module.title)) { router.open(module) }

@@ -15,11 +15,11 @@ struct ServersView: View {
         GeometryReader { geo in HStack(spacing: 0) {
             let compact = geo.size.width < 860
             list(selected: selected?.id)
-                .frame(width: compact ? 232 : 290)
+                .frame(width: compact ? 240 : 290)
             Divider()
             Group {
                 if let s = selected {
-                    ServerDetail(server: s, compact: compact, onEdit: { editing = s })
+                    ServerDetail(server: s, compact: compact, onEdit: { editing = s }, onDelete: { confirmDelete = s })
                         .id(s.id)
                 } else {
                     EmptyStateView(symbol: "server.rack", title: L("No servers yet"),
@@ -57,7 +57,7 @@ struct ServersView: View {
 
     private func list(selected: UUID?) -> some View {
         ScrollView {
-            LazyVStack(spacing: 6) {
+            LazyVStack(spacing: 2) {
                 ForEach(store.servers) { s in
                     ServerListItem(server: s, runtime: store.runtime[s.id] ?? ServerRuntime(), selected: s.id == selected)
                         .contentShape(Rectangle())
@@ -78,50 +78,44 @@ struct ServersView: View {
     }
 }
 
+/// A server in the list: its name, and how busy it is.
 struct ServerListItem: View {
     var server: ServerConfig
     var runtime: ServerRuntime
     var selected: Bool
 
     var body: some View {
-        let snap = runtime.state.isOnline ? runtime.latest : nil
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(server.name).font(NX.Font.bodyMedium).lineLimit(1)
-                    if let alias = server.sshAlias {
-                        Text("Host \(alias)").font(NX.Font.monoSmall).foregroundStyle(NX.textTertiary).lineLimit(1)
-                    }
-                }
-                Spacer()
-                ServerStateBadge(state: runtime.state, compact: true)
+        let snap = runtime.state.isOnline ? runtime.latest : nil, tone = ServerStateBadge(state: runtime.state).tone
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                StatusDot(tone: tone, size: 7)
+                Text(server.name).font(NX.Font.bodyMedium)
+                Spacer(minLength: 4)
+                // Working as it should is what the dot says already.
+                if !runtime.state.isOnline { Text(runtime.state.title).font(NX.Font.caption).foregroundStyle(NX.textSecondary) }
             }
-            HStack(spacing: 10) {
-                labeledMeter(L("CPU"), snap?.cpuUsage, Tone.load(snap?.cpuUsage, warn: 0.9))
-                labeledMeter(L("MEM"), snap?.memoryFraction, Tone.load(snap?.memoryFraction, warn: 0.9))
-                if let gpus = snap?.gpus, !gpus.isEmpty {
-                    labeledMeter(L("GPU"), gpus.compactMap(\.utilization).isEmpty ? nil : snap?.averageGPUUtilization.map { $0 / 100 }, NX.data)
-                }
-            }
-            if !server.tags.isEmpty {
-                HStack(spacing: 4) { ForEach(server.tags.prefix(3), id: \.self) { TagChip(text: $0) } }
+            HStack(spacing: NX.Space.s) {
+                meter(L("CPU"), snap?.cpuUsage, warns: true)
+                meter(L("MEM"), snap?.memoryFraction, warns: true)
+                if let gpus = snap?.gpus, !gpus.isEmpty { meter(L("GPU"), snap?.averageGPUUtilization.map { $0 / 100 }) }
             }
         }
-        .padding(10)
+        .lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .hoverHighlight(selected: selected)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
 
-    private func labeledMeter(_ label: String, _ v: Double?, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func meter(_ label: String, _ v: Double?, warns: Bool = false) -> some View {
+        VStack(spacing: 3) {
             HStack(spacing: 3) {
-                Text(label).font(NX.Font.micro).foregroundStyle(NX.textTertiary)
+                Text(label).foregroundStyle(NX.textTertiary)
                 Spacer(minLength: 0)
-                Text(v.map { NXFormat.percent($0) } ?? "—").font(NX.Font.caption).monospacedDigit()
+                Text(v.map { NXFormat.percent($0) } ?? "—").foregroundStyle(NX.textSecondary).monospacedDigit()
             }
-            .lineLimit(1)
-            MeterBar(fraction: v, color: color, height: 3)
+            .font(NX.Font.caption).minimumScaleFactor(0.8)
+            MeterBar(fraction: v, color: warns ? Tone.load(v, warn: 0.9) : NX.data, height: 3)
         }
     }
 }
@@ -130,24 +124,28 @@ struct ServerDetail: View {
     var server: ServerConfig
     var compact = false
     var onEdit: () -> Void
+    var onDelete: () -> Void
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
     @State private var range: TimeRange = .fifteenMinutes
     @State private var history: [String: [MetricPoint]] = [:]
-    @State private var showQuery = false
+    @State private var gpuMetric = GPUMetric.utilisation
 
     private var store: ServerStore { container.workspace.servers }
 
     var body: some View {
         let rt = store.runtime[server.id] ?? ServerRuntime()
         let snap = rt.latest
-        Page {
-            header(rt)
-            stateNotice(rt)
+        Page(maxWidth: 980, spacing: 28) {
+            VStack(alignment: .leading, spacing: NX.Space.l) {
+                header(rt)
+                stateNotice(rt)
+                if let snap { readings(snap).opacity(rt.state.isOnline ? 1 : 0.6) }
+            }
             if let snap {
-                systemCards(snap, stale: !rt.state.isOnline)
-                chartsSection(snap)
-                gpuSection(snap, stale: !rt.state.isOnline)
+                trend
+                gpus(snap, stale: !rt.state.isOnline)
+                processes(snap)
             } else if server.monitoringEnabled {
                 LoadingRow(text: rt.state == .connecting ? L("Connecting…") : L("Waiting for the first sample…"))
             }
@@ -178,69 +176,86 @@ struct ServerDetail: View {
         return history[k] ?? []
     }
 
+    /// The period every chart of the page shows.
+    private var domain: ClosedRange<Date> {
+        let now = Date()
+        return now.addingTimeInterval(-range.duration)...now
+    }
+
     // MARK: Header
 
     private func header(_ rt: ServerRuntime) -> some View {
-        VStack(alignment: .leading, spacing: NX.Space.m) {
-        HStack(alignment: .top, spacing: NX.Space.m) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(server.name).font(NX.Font.pageTitle).lineLimit(1)
-                    ServerStateBadge(state: rt.state)
-                    if store.isSimulated { SimulatedBadge() }
-                }
-                ViewThatFits(in: .horizontal) {
-                    address(tags: true)
-                    address(tags: false)
-                }
-                let timing = [
-                    L("Last sample %@", NXFormat.relative(rt.lastSuccess)),
-                    server.monitoringEnabled ? rt.nextAttempt.map { L("Next %@", NXFormat.relative($0)) } : nil,
-                    rt.latest?.collectionLatency.map { L("Query %@", NXFormat.milliseconds($0 * 1_000)) },
-                ].compactMap { $0 }
-                ViewThatFits(in: .horizontal) {
-                    Text(timing.joined(separator: " · "))
-                    Text(timing.prefix(2).joined(separator: " · "))
-                    Text(timing[0])
-                }
-                .font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1).monospacedDigit()
+        let timing = [
+            L("Last sample %@", NXFormat.relative(rt.lastSuccess)),
+            server.monitoringEnabled ? rt.nextAttempt.map { L("Next %@", NXFormat.relative($0)) } : nil,
+            rt.latest?.collectionLatency.map { L("Query %@", NXFormat.milliseconds($0 * 1_000)) },
+        ].compactMap { $0 }
+        let state = HStack(spacing: 10) {
+            ServerStateBadge(state: rt.state)
+            if store.isSimulated { SimulatedBadge() }
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(server.name).font(NX.Font.pageTitle).lineLimit(1)
+                if !compact { state }
+                Spacer(minLength: NX.Space.s)
+                controls
             }
-            Spacer(minLength: NX.Space.m)
-            Toggle(L("Monitor"), isOn: Binding(get: { server.monitoringEnabled }, set: { store.setMonitoring(server.id, enabled: $0) }))
-                .toggleStyle(.switch).controlSize(.small).fixedSize()
-                .help(L("Polling runs only while this is on"))
-        }
-        HStack(spacing: 8) {
-            Button { store.refreshNow(server.id) } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
-                .disabled(!server.monitoringEnabled).help(L("Refresh now (⌘R)"))
-            Button { onEdit() } label: { Label(L("Edit…"), systemImage: "pencil") }.help(L("Edit…"))
-            Spacer(minLength: 0)
-            RangePicker(range: $range, options: [.fiveMinutes, .fifteenMinutes, .oneHour, .sixHours, .oneDay, .sevenDays])
-        }
-        .labelStyle(CompactLabel(iconOnly: compact))
-        .controlSize(.small)
+            if compact { state }
+            // Where it is and how NEXUS signs in. In a narrow window the address has a line of its own.
+            if compact {
+                address
+                FlowLayout(spacing: 10) { access }
+            } else {
+                HStack(spacing: 10) { address; access }
+            }
+            ViewThatFits(in: .horizontal) {
+                Text(timing.joined(separator: " · "))
+                Text(timing.prefix(2).joined(separator: " · "))
+                Text(timing[0])
+            }
+            .font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1).monospacedDigit()
         }
     }
 
-    /// Where it is and how NEXUS signs in; the tags go first when room is short.
-    private func address(tags: Bool) -> some View {
-        HStack(spacing: 6) {
-            Text("\(server.username)@\(server.host):\(server.port)").font(NX.Font.mono).foregroundStyle(NX.textSecondary)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            Text("·").foregroundStyle(NX.textTertiary)
-            Text(server.auth.title).font(NX.Font.callout).foregroundStyle(NX.textSecondary).lineLimit(1).fixedSize()
-            if let alias = server.sshAlias {
-                Button {
-                    if let h = container.workspace.ssh.host(alias: alias) { router.selectedHost = h.id }
-                    router.open(.ssh)
-                } label: {
-                    Label("Host \(alias)", systemImage: "terminal").font(NX.Font.callout).lineLimit(1).fixedSize()
-                }
-                .buttonStyle(.link)
-                .help(L("ssh_config name of this server; opens it in SSH"))
-            }
-            if tags { ForEach(server.tags, id: \.self) { TagChip(text: $0) } }
+    private var controls: some View {
+        HStack(spacing: NX.Space.s) {
+            Toggle(L("Monitor"), isOn: Binding(get: { server.monitoringEnabled }, set: { store.setMonitoring(server.id, enabled: $0) }))
+                .toggleStyle(.switch).controlSize(.mini).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+                .help(L("Polling runs only while this is on"))
+            Button { store.refreshNow(server.id) } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.quiet).disabled(!server.monitoringEnabled)
+                .help(L("Refresh now (⌘R)")).accessibilityLabel(L("Refresh"))
+            Menu {
+                Button(L("Edit…"), action: onEdit)
+                Divider()
+                Button(L("Delete…"), role: .destructive, action: onDelete)
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).tint(NX.textSecondary).menuIndicator(.hidden)
+                .help(L("More")).accessibilityLabel(L("More"))
         }
+        .fixedSize()
+    }
+
+    private var address: some View {
+        Text("\(server.username)@\(server.host):\(server.port)").font(NX.Font.mono).foregroundStyle(NX.textSecondary)
+            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private var access: some View {
+        Text(server.auth.title).font(NX.Font.callout).foregroundStyle(NX.textSecondary).lineLimit(1).fixedSize()
+        if let alias = server.sshAlias {
+            Button {
+                if let h = container.workspace.ssh.host(alias: alias) { router.selectedHost = h.id }
+                router.open(.ssh)
+            } label: {
+                Text("Host \(alias)").lineLimit(1).fixedSize()
+            }
+            .buttonStyle(.quiet(NX.accent)).padding(-7)
+            .help(L("ssh_config name of this server; opens it in SSH"))
+        }
+        ForEach(server.tags, id: \.self) { TagChip(text: $0) }
     }
 
     @ViewBuilder
@@ -262,257 +277,209 @@ struct ServerDetail: View {
         }
     }
 
-    // MARK: System
+    // MARK: Now
 
-    private func systemCards(_ snap: ServerSnapshot, stale: Bool) -> some View {
-        CardColumns(minimum: 170) {
-            Card(fillHeight: true) {
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    CardHeader(L("CPU"), symbol: "cpu", subtitle: snap.cpuModel)
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(NXFormat.percent(snap.cpuUsage)).font(NX.Font.metricL).lineLimit(1).minimumScaleFactor(0.6)
-                        Text(L("%@ cores", snap.cpuCores.map(String.init) ?? "—")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    }
-                    MeterBar(fraction: snap.cpuUsage, color: Tone.load(snap.cpuUsage, warn: 0.9))
-                    if let l = snap.load {
-                        Text(L("Load %@ · %@ · %@", NXFormat.number(l.one, digits: 2), NXFormat.number(l.five, digits: 2), NXFormat.number(l.fifteen, digits: 2)))
-                            .font(NX.Font.caption).foregroundStyle(NX.textSecondary).monospacedDigit()
+    private func readings(_ snap: ServerSnapshot) -> some View {
+        let idle = snap.gpus.filter { ($0.utilization ?? 100) <= server.gpuIdleUtilizationThreshold }.count
+        let facts = [
+            snap.cpuModel,
+            snap.load.map { L("Load %@ · %@ · %@", NXFormat.number($0.one, digits: 2), NXFormat.number($0.five, digits: 2), NXFormat.number($0.fifteen, digits: 2)) },
+            snap.uptime.map { L("Up %@", NXFormat.duration($0)) },
+        ].compactMap { $0 }
+        return VStack(alignment: .leading, spacing: NX.Space.s) {
+            Card {
+                CardColumns(minimum: 110, spacing: NX.Space.xl, lineSpacing: 18, fillsLastRow: false) {
+                    Reading(label: L("CPU"), value: NXFormat.percent(snap.cpuUsage), fraction: snap.cpuUsage ?? 0, color: Tone.load(snap.cpuUsage, warn: 0.9), detail: L("%@ cores", snap.cpuCores.map(String.init) ?? "—"))
+                    Reading(
+                        label: L("Memory"), value: NXFormat.percent(snap.memoryFraction), fraction: snap.memoryFraction ?? 0, color: Tone.load(snap.memoryFraction, warn: 0.9),
+                        detail: NXFormat.bytes(snap.memoryUsed) + " / " + NXFormat.bytes(snap.memoryTotal))
+                    Reading(
+                        label: L("Root disk"), value: NXFormat.percent(snap.diskFraction), fraction: snap.diskFraction ?? 0, color: Tone.load(snap.diskFraction, warn: 0.85),
+                        detail: NXFormat.bytes(snap.diskUsed, style: .file) + " / " + NXFormat.bytes(snap.diskTotal, style: .file))
+                    if !snap.gpus.isEmpty {
+                        let load = snap.averageGPUUtilization.map { $0 / 100 }
+                        Reading(label: L("GPU"), value: NXFormat.percent(load), fraction: load ?? 0, detail: L("%@ of %@ idle", idle, snap.gpus.count)).help(L("Average of all GPUs"))
                     }
                 }
             }
-            Card(fillHeight: true) {
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    CardHeader(L("Memory"), symbol: "memorychip")
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(NXFormat.bytes(snap.memoryUsed)).font(NX.Font.metricL).lineLimit(1).minimumScaleFactor(0.6)
-                        Text(L("of %@", NXFormat.bytes(snap.memoryTotal))).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    }
-                    MeterBar(fraction: snap.memoryFraction, color: Tone.load(snap.memoryFraction, warn: 0.9))
-                    Text(L("%@ in use", NXFormat.percent(snap.memoryFraction))).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                }
-            }
-            Card(fillHeight: true) {
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    CardHeader(L("Root disk"), symbol: "internaldrive")
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(NXFormat.bytes(snap.diskUsed, style: .file)).font(NX.Font.metricL).lineLimit(1).minimumScaleFactor(0.6)
-                        Text(L("of %@", NXFormat.bytes(snap.diskTotal, style: .file))).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    }
-                    MeterBar(fraction: snap.diskFraction, color: Tone.load(snap.diskFraction, warn: 0.85))
-                    Text(L("Up %@", NXFormat.duration(snap.uptime))).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                }
-            }
+            FlowLayout(spacing: NX.Space.l) { ForEach(facts, id: \.self) { Text($0).fixedSize() } }
+                .font(NX.Font.caption).foregroundStyle(NX.textTertiary).monospacedDigit().textSelection(.enabled)
+                .padding(.horizontal, NX.Space.l)
         }
-        .opacity(stale ? 0.6 : 1)
     }
 
-    // MARK: Charts
+    // MARK: Trend
 
-    private func chartsSection(_ snap: ServerSnapshot) -> some View {
-        let now = Date()
-        let domain = now.addingTimeInterval(-range.duration)...now
-        return VStack(alignment: .leading, spacing: NX.Space.l) {
-            Card {
-                VStack(alignment: .leading, spacing: NX.Space.m) {
-                    CardHeader(L("CPU & memory"), symbol: "chart.xyaxis.line")
-                    TimeSeriesChart(series: [
-                        ChartSeries(id: "cpu", name: L("CPU"), color: NX.data, points: points(ServerSeries.cpu(server.id))),
-                        ChartSeries(id: "mem", name: L("Memory"), color: NX.dataSecond, points: points(ServerSeries.memory(server.id))),
-                    ], style: .percent, yDomain: 0...100, xDomain: domain, height: 150)
-                }
-            }
-            if !snap.gpus.isEmpty {
-                CardColumns(minimum: 300) {
-                    Card {
-                        VStack(alignment: .leading, spacing: NX.Space.m) {
-                            CardHeader(L("GPU utilisation"), symbol: "gauge.with.needle")
-                            IntensityRows(rows: snap.gpus.map { g in
-                                .init(id: "u\(g.index)", name: L("GPU %@", g.index), points: points(ServerSeries.gpuUtil(server.id, g.index)), latest: g.utilization)
-                            }, domain: domain)
-                        }
-                    }
-                    Card {
-                        VStack(alignment: .leading, spacing: NX.Space.m) {
-                            CardHeader(L("GPU memory"), symbol: "memorychip.fill")
-                            IntensityRows(rows: snap.gpus.map { g in
-                                .init(id: "m\(g.index)", name: L("GPU %@", g.index), points: points(ServerSeries.gpuMemory(server.id, g.index)), latest: g.memoryFraction.map { $0 * 100 })
-                            }, domain: domain)
-                        }
+    /// The two lines are named by the title, so they need no legend; their values now are in the readings.
+    private var trend: some View {
+        let lines = [
+            ChartSeries(id: "cpu", name: L("CPU"), color: NX.data, points: points(ServerSeries.cpu(server.id))),
+            ChartSeries(id: "mem", name: L("Memory"), color: NX.dataSecond, points: points(ServerSeries.memory(server.id))),
+        ]
+        return VStack(alignment: .leading, spacing: NX.Space.m) {
+            HStack(spacing: compact ? 10 : NX.Space.l) {
+                ForEach(lines) { line in
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(line.color).frame(width: 12, height: 3)
+                        Text(line.name).font(NX.Font.sectionTitle)
                     }
                 }
+                Spacer(minLength: NX.Space.s)
+                QuietTabs(title: L("Time range"), selection: $range, options: TimeRange.allCases.map { ($0, $0.title) })
             }
+            .lineLimit(1)
+            TimeSeriesChart(series: lines, style: .percent, yDomain: 0...100, xDomain: domain, showLegend: false, height: 150)
         }
     }
 
     // MARK: GPUs
 
     @ViewBuilder
-    private func gpuSection(_ snap: ServerSnapshot, stale: Bool) -> some View {
-        switch snap.gpuAvailability {
-        case .disabled:
-            Notice(tone: .paused, title: L("GPU collection is off for this server"), message: L("Turn it on in Edit… to query nvidia-smi."))
-        case .notDetected:
-            Card {
-                HStack(spacing: 10) {
-                    Image(systemName: "square.grid.3x3.slash").foregroundStyle(NX.textTertiary)
-                    Text(L("No NVIDIA GPU detected (nvidia-smi not found or reported no devices).")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                }
+    private func gpus(_ snap: ServerSnapshot, stale: Bool) -> some View {
+        // Only NVIDIA cards are read, so the maker's name says nothing where room is short.
+        let models = Set(snap.gpus.map { compact ? $0.name.replacing("NVIDIA ", with: "") : $0.name })
+        VStack(alignment: .leading, spacing: NX.Space.xs) {
+            SectionTitle(title: L("GPUs"), detail: snap.gpuAvailability != .present ? nil : stale ? L("Last known") : models.count == 1 ? "\(snap.gpus.count) × \(models.first ?? "")" : "\(snap.gpus.count)") {
+                if snap.gpuAvailability == .present, !snap.gpus.isEmpty { QuietTabs(title: L("Metric"), selection: $gpuMetric, options: GPUMetric.allCases.map { ($0, $0.title) }) }
             }
-        case .present:
-            Card(padding: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    CardHeader(L("GPUs"), symbol: "square.grid.3x3.fill", subtitle: LP("%@ device · nvidia-smi", "%@ devices · nvidia-smi", snap.gpus.count)) {
-                        if stale { StatusPill(tone: .critical, text: L("Last known"), compact: true) }
-                    }
-                    .padding(NX.Space.l)
-                    Divider()
-                    if !compact { gpuHeaderRow }
-                    ForEach(snap.gpus) { g in
-                        GPURow(gpu: g, server: server, compact: compact)
-                        if g.index != snap.gpus.last?.index { Divider().padding(.leading, NX.Space.l) }
-                    }
-                }
+            .lineLimit(1)
+            switch snap.gpuAvailability {
+            case .disabled:
+                Text(L("GPU collection is off for this server") + " · " + L("Turn it on in Edit… to query nvidia-smi.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            case .notDetected:
+                Text(L("No NVIDIA GPU detected (nvidia-smi not found or reported no devices).")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+            case .present:
+                GPUTable(
+                    server: server, gpus: snap.gpus, metric: gpuMetric, domain: domain, named: models.count > 1, compact: compact,
+                    points: { points(gpuMetric == .utilisation ? ServerSeries.gpuUtil(server.id, $0) : ServerSeries.gpuMemory(server.id, $0)) }
+                )
+                .opacity(stale ? 0.6 : 1)
             }
-            .opacity(stale ? 0.65 : 1)
-            processSection(snap)
         }
-    }
-
-    private var gpuHeaderRow: some View {
-        HStack(spacing: NX.Space.m) {
-            Text("#").frame(width: 22, alignment: .leading)
-            Text(L("Device")).frame(width: 190, alignment: .leading)
-            Text(L("Utilisation")).frame(maxWidth: .infinity, alignment: .leading)
-            Text(L("Memory")).frame(maxWidth: .infinity, alignment: .leading)
-            Text(L("Temp")).frame(width: 56, alignment: .trailing)
-            Text(L("Power")).frame(width: 96, alignment: .trailing)
-        }
-        .font(NX.Font.micro).foregroundStyle(NX.textTertiary)
-        .padding(.horizontal, NX.Space.l).padding(.vertical, 6)
-        .background(NX.track.opacity(0.5))
     }
 
     @ViewBuilder
-    private func processSection(_ snap: ServerSnapshot) -> some View {
-        if let procs = snap.gpuProcesses {
-            Card {
-                VStack(alignment: .leading, spacing: NX.Space.s) {
-                    CardHeader(L("GPU compute processes"), symbol: "list.bullet.rectangle", subtitle: L("Listed because you authorised process visibility for this server"))
-                    if procs.isEmpty {
-                        Text(L("No compute processes running.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-                    } else {
-                        Table(procs) {
-                            TableColumn(L("GPU")) { p in Text(p.gpuIndex.map { "\($0)" } ?? "—").monospacedDigit() }.width(40)
-                            TableColumn(L("PID")) { p in Text(verbatim: "\(p.pid)").monospacedDigit() }.width(70)
-                            TableColumn(L("Process"), value: \.processName)
-                            TableColumn(L("GPU memory")) { p in Text(p.usedMemoryMiB.map { NXFormat.bytes($0 * 1_048_576) } ?? "—").monospacedDigit() }.width(110)
-                        }
-                        .frame(height: min(240, CGFloat(procs.count) * 26 + 32))
-                    }
+    private func processes(_ snap: ServerSnapshot) -> some View {
+        if snap.gpuAvailability == .present {
+            VStack(alignment: .leading, spacing: NX.Space.xs) {
+                SectionTitle(title: L("GPU compute processes"), detail: snap.gpuProcesses.flatMap { $0.isEmpty ? nil : "\($0.count)" }) {
+                    if snap.gpuProcesses == nil { Button(L("Allow…"), action: onEdit).buttonStyle(.quiet(NX.accent)).padding(.trailing, -7) }
+                }
+                if let all = snap.gpuProcesses, !all.isEmpty {
+                    QuietTable(
+                        all,
+                        columns: [
+                            .name(L("GPU"), width: 40) { Text($0.gpuIndex.map(String.init) ?? "—") },
+                            .name(L("PID"), width: 72) { Text(verbatim: "\($0.pid)").foregroundStyle(NX.textSecondary) },
+                            .name(L("Process"), help: { $0.processName }) { Text($0.processName).font(NX.Font.mono) },
+                            .figure(L("GPU memory"), width: 100, order: { $0.usedMemoryMiB ?? 0 }) { Text($0.usedMemoryMiB.map { NXFormat.bytes($0 * 1_048_576) } ?? "—") },
+                        ])
+                } else {
+                    Text(snap.gpuProcesses == nil ? L("NEXUS shows per-process GPU usage only if you allow it for this server.") : L("No compute processes running."))
+                        .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
                 }
             }
-        } else {
-            Notice(tone: .info, title: L("GPU process listing not authorised"),
-                   message: L("NEXUS shows per-process GPU usage only if you allow it for this server."),
-                   actionTitle: L("Allow…")) { onEdit() }
         }
     }
 
     // MARK: Transparency
 
     private var transparency: some View {
-        DisclosureGroup(isExpanded: $showQuery) {
-            VStack(alignment: .leading, spacing: 6) {
+        Fold(title: L("What NEXUS runs on this server")) {
+            VStack(alignment: .leading, spacing: NX.Space.s) {
                 Text(L("This exact read-only script is the only thing NEXUS executes on the server (assembled from constants; no user input is interpolated):"))
                     .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-                Text(RemoteQuery.script(includeGPU: server.collectGPU, includeProcesses: server.allowProcessList)
-                    .replacingOccurrences(of: "; echo", with: ";\necho"))
-                    .font(NX.Font.monoSmall)
-                    .textSelection(.enabled)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(NX.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                CodeBlock(text: RemoteQuery.script(includeGPU: server.collectGPU, includeProcesses: server.allowProcessList).replacingOccurrences(of: "; echo", with: ";\necho"))
                 Text(L("ssh runs with -F none (no ssh_config), BatchMode, an app-owned known_hosts file, and all forwarding disabled."))
                     .font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
-            .padding(.top, 6)
-        } label: {
-            Label(L("What NEXUS runs on this server"), systemImage: "lock.shield").font(NX.Font.callout)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// Icon and title, or the icon alone where room is short; the title stays for VoiceOver.
-private struct CompactLabel: LabelStyle {
-    var iconOnly: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon
-            if !iconOnly { configuration.title }
-        }
-        .accessibilityRepresentation { configuration.title }
-    }
+/// What the strips of the GPUs show.
+enum GPUMetric: CaseIterable {
+    case utilisation, memory
+    var title: String { self == .utilisation ? L("Utilisation") : L("GPU memory") }
 }
 
-struct GPURow: View {
-    var gpu: GPUStat
+/// Every GPU in one row: how it stands now, and how it was used over the period. Pointing at a moment
+/// puts its values in place of the current ones.
+private struct GPUTable: View {
     var server: ServerConfig
-    var compact = false
+    var gpus: [GPUStat]
+    var metric: GPUMetric
+    var domain: ClosedRange<Date>
+    /// Models differ, so every row says which one it is.
+    var named: Bool
+    var compact: Bool
+    var points: (Int) -> [MetricPoint]
+    @State private var pointer: Double?
 
     var body: some View {
-        Group {
-            if compact {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: NX.Space.s) { index; device; Spacer(minLength: 4); temperature }
-                    HStack(spacing: NX.Space.m) { utilisation; memory }
+        let series = gpus.map { points($0.index) }
+        let shown = domain.fitted(to: series.compactMap(\.first?.date).min())
+        Grid(alignment: .leading, horizontalSpacing: compact ? 12 : 20, verticalSpacing: 0) {
+            GridRow {
+                Text(L("Device"))
+                Text(L("Utilisation")).gridColumnAlignment(.trailing)
+                Text(L("GPU memory"))
+                Text(compact ? L("Temp") : L("Temperature")).gridColumnAlignment(.trailing)
+                if !compact { Text(L("Power")).gridColumnAlignment(.trailing) }
+                IntensityAxis(domain: shown, pointer: pointer)
+            }
+            .font(NX.Font.caption).foregroundStyle(NX.textTertiary).frame(height: 26)
+            ForEach(Array(gpus.enumerated()), id: \.element.id) { i, g in
+                let past = pointer.flatMap { IntensityStrip.value(of: series[i], in: shown, at: $0) }
+                GridRow {
+                    device(g)
+                    Text(metric == .utilisation && pointer != nil ? past.map { NXFormat.percent($0 / 100) } ?? "—" : g.utilization.map { NXFormat.percent($0 / 100) } ?? "—")
+                        .fontWeight(.medium).frame(minWidth: 38, alignment: .trailing)
+                    memory(g, past: metric == .memory && pointer != nil ? .some(past) : nil)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(NXFormat.temperature(g.temperatureC).replacingOccurrences(of: ".0", with: ""))
+                        if compact { Text(power(g)).font(NX.Font.caption).foregroundStyle(NX.textTertiary) }
+                    }
+                    .foregroundStyle(NX.textSecondary)
+                    if !compact { Text(power(g)).foregroundStyle(NX.textSecondary) }
+                    IntensityStrip(points: series[i], domain: shown, pointer: $pointer)
                 }
-            } else {
-                HStack(spacing: NX.Space.m) {
-                    index
-                    device.frame(width: 190, alignment: .leading)
-                    utilisation.frame(maxWidth: .infinity)
-                    memory.frame(maxWidth: .infinity)
-                    temperature.frame(width: 56, alignment: .trailing)
-                    Text(L("%@ / %@ W", gpu.powerDrawW.map { "\(Int($0))" } ?? "—", gpu.powerLimitW.map { "\(Int($0))" } ?? "—"))
-                        .font(NX.Font.caption).monospacedDigit().foregroundStyle(NX.textSecondary).frame(width: 96, alignment: .trailing)
-                }
+                .frame(height: 38)
+                .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, NX.Space.l)
-        .padding(.vertical, 9)
-        .accessibilityElement(children: .combine)
+        .font(NX.Font.callout).monospacedDigit().lineLimit(1)
     }
 
-    private var index: some View {
-        Text("\(gpu.index)").font(NX.Font.bodyMedium).monospacedDigit().frame(width: 22, alignment: .leading)
-    }
-
-    private var device: some View {
+    private func device(_ g: GPUStat) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(gpu.name).font(NX.Font.callout).lineLimit(1)
-            if (gpu.utilization ?? 100) <= server.gpuIdleUtilizationThreshold { Text(L("Idle")).font(NX.Font.micro).foregroundStyle(NX.textTertiary) }
+            HStack(spacing: 6) {
+                Text(L("GPU %@", g.index))
+                if (g.utilization ?? 100) <= server.gpuIdleUtilizationThreshold { Text(L("Idle")).font(NX.Font.caption).foregroundStyle(NX.textTertiary) }
+            }
+            if named { Text(g.name).font(NX.Font.caption).foregroundStyle(NX.textTertiary).truncationMode(.middle).frame(maxWidth: compact ? 90 : 150, alignment: .leading) }
         }
+        .fixedSize(horizontal: !named, vertical: true)
     }
 
-    private var utilisation: some View {
-        HStack(spacing: 8) {
-            MeterBar(fraction: gpu.utilization.map { $0 / 100 }, color: NX.data, height: 5)
-            Text(gpu.utilization.map { NXFormat.percent($0 / 100) } ?? "—").font(NX.Font.captionMedium).monospacedDigit().frame(width: 36, alignment: .trailing)
+    /// Full memory is what usually stops the next job, so it is the one thing here that warns.
+    private func memory(_ g: GPUStat, past: Double??) -> some View {
+        let full = (g.memoryFraction ?? 0) >= server.gpuMemoryAlertThreshold
+        return VStack(alignment: .leading, spacing: 4) {
+            if let past {
+                Text(past.map { NXFormat.percent($0 / 100) } ?? "—")
+            } else {
+                Text(L("%@/%@ GB", NXFormat.number((g.memoryUsedMiB ?? 0) / 1_024, digits: 1), NXFormat.number((g.memoryTotalMiB ?? 0) / 1_024, digits: 0)))
+            }
+            MeterBar(fraction: past.map { $0.map { $0 / 100 } } ?? g.memoryFraction, color: full ? NX.warning : NX.data)
         }
+        .frame(width: compact ? 74 : 96)
     }
 
-    private var memory: some View {
-        let full = (gpu.memoryFraction ?? 0) >= server.gpuMemoryAlertThreshold
-        return HStack(spacing: 8) {
-            MeterBar(fraction: gpu.memoryFraction, color: full ? NX.warning : NX.data, height: 5)
-            Text(L("%@/%@ GB", NXFormat.number((gpu.memoryUsedMiB ?? 0) / 1_024, digits: 1), NXFormat.number((gpu.memoryTotalMiB ?? 0) / 1_024, digits: 0)))
-                .font(NX.Font.caption).monospacedDigit().frame(width: 76, alignment: .trailing)
-        }
-    }
-
-    private var temperature: some View {
-        Text(NXFormat.temperature(gpu.temperatureC).replacingOccurrences(of: ".0", with: "")).font(NX.Font.caption).monospacedDigit()
+    private func power(_ g: GPUStat) -> String {
+        let now = g.powerDrawW.map { "\(Int($0))" } ?? "—"
+        return compact ? now + " W" : L("%@ / %@ W", now, g.powerLimitW.map { "\(Int($0))" } ?? "—")
     }
 }
 

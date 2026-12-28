@@ -119,97 +119,45 @@ extension NX {
 
 // MARK: - Intensity over time
 
-/// Several like things over the same period, one row each: the stronger the colour, the higher the
-/// load. Eight devices stay readable where eight lines would tangle. Pointing at a moment shows its values.
-struct IntensityRows: View {
-    struct Row: Identifiable {
-        var id: String
-        var name: String
-        var points: [MetricPoint]
-        var latest: Double?
-    }
-
-    var rows: [Row]
+/// How busy one device was: the stronger the colour, the higher the load. Several below each other share
+/// the period and the pointer, so that eight devices stay readable where eight lines would tangle.
+struct IntensityStrip: View {
+    var points: [MetricPoint]
     var domain: ClosedRange<Date>
-    /// Where the pointer is, as a fraction of the period.
-    @State private var pointer: Double?
+    /// Where the pointer is, as a fraction of the period, on this strip or on another one.
+    @Binding var pointer: Double?
+    var height: CGFloat = 18
 
     var body: some View {
-        let shown = domain.fitted(to: rows.compactMap(\.points.first?.date).min())
-        let height: CGFloat = rows.count > 4 ? 16 : 22
-        HStack(alignment: .top, spacing: NX.Space.m) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(rows) { Text($0.name).font(NX.Font.caption).foregroundStyle(NX.textSecondary).frame(height: height) }
-            }
-            GeometryReader { geo in
-                let count = max(8, Int(geo.size.width / 9)), cell = geo.size.width / CGFloat(count)
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(rows) { row in
-                        let values = buckets(row.points, shown, count)
-                        Canvas { context, size in
-                            for (i, v) in values.enumerated() {
-                                let rect = CGRect(x: CGFloat(i) * cell, y: 0, width: cell - 1.5, height: size.height)
-                                context.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(v.map { NX.data.opacity(0.14 + 0.86 * min(1, $0 / 100)) } ?? NX.track.opacity(0.5)))
-                            }
-                        }
-                        .frame(height: height)
-                    }
-                    axis(shown, width: geo.size.width)
-                }
-                .overlay(alignment: .topLeading) {
-                    if let pointer {
-                        RoundedRectangle(cornerRadius: 1).fill(NX.textPrimary.opacity(0.55)).frame(width: 1.5, height: CGFloat(rows.count) * (height + 4) - 4).offset(x: geo.size.width * pointer)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    if case .active(let p) = phase, geo.size.width > 0 { pointer = min(1, max(0, p.x / geo.size.width)) } else { pointer = nil }
+        GeometryReader { geo in
+            let count = max(8, Int(geo.size.width / 8)), cell = geo.size.width / CGFloat(count)
+            let values = cells(count)
+            Canvas { context, size in
+                for (i, v) in values.enumerated() {
+                    let rect = CGRect(x: CGFloat(i) * cell, y: 0, width: cell - 1.5, height: size.height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2.5), with: .color(v.map { NX.data.opacity(0.14 + 0.86 * min(1, $0 / 100)) } ?? NX.track.opacity(0.5)))
                 }
             }
-            VStack(alignment: .trailing, spacing: 4) {
-                ForEach(rows) { row in
-                    Text(value(row, shown).map { "\(Int($0.rounded()))%" } ?? "—").font(NX.Font.captionMedium).monospacedDigit().frame(height: height)
-                }
+            .overlay(alignment: .topLeading) {
+                if let pointer { RoundedRectangle(cornerRadius: 1).fill(NX.textPrimary.opacity(0.55)).frame(width: 1.5).offset(x: geo.size.width * pointer) }
             }
-            .frame(width: 36, alignment: .trailing)
-        }
-        .frame(height: CGFloat(rows.count) * (height + 4) + 18)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rows.map { "\($0.name): \($0.latest.map { "\(Int($0))%" } ?? "—")" }.joined(separator: ", "))
-    }
-
-    private func axis(_ domain: ClosedRange<Date>, width: CGFloat) -> some View {
-        let format = TimeAxis.format(domain)
-        return ZStack(alignment: .topLeading) {
-            if let pointer {
-                Text(date(at: pointer, domain).formatted(format)).foregroundStyle(NX.textPrimary).fixedSize()
-                    .position(x: min(max(24, width * pointer), max(24, width - 24)), y: 7)
-            } else {
-                HStack {
-                    Text(domain.lowerBound.formatted(format))
-                    Spacer()
-                    Text(L("Now"))
-                }
-                .foregroundStyle(NX.textTertiary)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let p) = phase, geo.size.width > 0 { pointer = min(1, max(0, p.x / geo.size.width)) } else { pointer = nil }
             }
         }
-        .font(.system(size: 10)).monospacedDigit().frame(height: 14)
+        .frame(height: height)
     }
 
-    private func date(at fraction: Double, _ domain: ClosedRange<Date>) -> Date {
-        domain.lowerBound.addingTimeInterval(domain.upperBound.timeIntervalSince(domain.lowerBound) * fraction)
-    }
-
-    private func value(_ row: Row, _ domain: ClosedRange<Date>) -> Double? {
-        guard let pointer else { return row.latest }
-        let at = date(at: pointer, domain)
-        guard let p = row.points.min(by: { abs($0.date.timeIntervalSince(at)) < abs($1.date.timeIntervalSince(at)) }),
-              abs(p.date.timeIntervalSince(at)) <= max(90, domain.upperBound.timeIntervalSince(domain.lowerBound) / 40) else { return nil }
+    /// The value where the pointer is; nil where nothing was measured.
+    static func value(of points: [MetricPoint], in domain: ClosedRange<Date>, at pointer: Double) -> Double? {
+        let span = domain.upperBound.timeIntervalSince(domain.lowerBound), at = domain.lowerBound.addingTimeInterval(span * pointer)
+        guard let p = points.min(by: { abs($0.date.timeIntervalSince(at)) < abs($1.date.timeIntervalSince(at)) }), abs(p.date.timeIntervalSince(at)) <= max(90, span / 40) else { return nil }
         return p.value
     }
 
     /// Mean per cell. A gap no longer than the sampling interval is bridged, longer ones stay empty.
-    private func buckets(_ points: [MetricPoint], _ domain: ClosedRange<Date>, _ count: Int) -> [Double?] {
+    private func cells(_ count: Int) -> [Double?] {
         let span = domain.upperBound.timeIntervalSince(domain.lowerBound)
         var sums = [Double](repeating: 0, count: count), n = [Int](repeating: 0, count: count)
         for p in points {
@@ -229,6 +177,31 @@ struct IntensityRows: View {
         }
         if let last, last < count - 1, count - 1 - last <= bridge { for k in (last + 1)..<count { result[k] = result[last] } }
         return result
+    }
+}
+
+/// The period below a column of strips, or the moment that is pointed at.
+struct IntensityAxis: View {
+    var domain: ClosedRange<Date>
+    var pointer: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let format = TimeAxis.format(domain), width = geo.size.width
+            if let pointer {
+                Text(domain.lowerBound.addingTimeInterval(domain.upperBound.timeIntervalSince(domain.lowerBound) * pointer).formatted(format))
+                    .foregroundStyle(NX.textPrimary).fixedSize()
+                    .position(x: min(max(24, width * pointer), max(24, width - 24)), y: 7)
+            } else {
+                HStack {
+                    Text(domain.lowerBound.formatted(format))
+                    Spacer()
+                    Text(L("Now"))
+                }
+                .foregroundStyle(NX.textTertiary)
+            }
+        }
+        .font(.system(size: 10)).monospacedDigit().lineLimit(1).frame(height: 14)
     }
 }
 

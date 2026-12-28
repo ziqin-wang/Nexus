@@ -289,6 +289,8 @@ struct TodoRow: View {
     var todo: ResearchTodo
     var project: ResearchProject
     var showProject = false
+    /// The project goes below the title, for narrow columns.
+    var narrow = false
     @Environment(AppContainer.self) private var container
     @Environment(Router.self) private var router
     @Environment(ToastCenter.self) private var toasts
@@ -300,10 +302,15 @@ struct TodoRow: View {
         HStack(spacing: 8) {
             CheckCircle(isOn: !todo.isOpen, label: todo.title) { toggle() }
             if todo.isMilestone { Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(NX.accent).help(L("Milestone")) }
-            InlineText(placeholder: L("To-do"), value: todo.title) { text in change { $0.title = text } }
-                .strikethrough(!todo.isOpen)
-                .foregroundStyle(todo.isOpen ? NX.textPrimary : NX.textTertiary)
-            if showProject {
+            VStack(alignment: .leading, spacing: 1) {
+                InlineText(placeholder: L("To-do"), value: todo.title) { text in change { $0.title = text } }
+                    .strikethrough(!todo.isOpen)
+                    .foregroundStyle(todo.isOpen ? NX.textPrimary : NX.textTertiary)
+                if showProject && narrow {
+                    Button(project.name) { router.openProject(project.id) }.buttonStyle(.plain).font(NX.Font.caption).foregroundStyle(NX.textTertiary).lineLimit(1)
+                }
+            }
+            if showProject && !narrow {
                 Button(project.name) { router.openProject(project.id) }.buttonStyle(.quiet).lineLimit(1).fixedSize()
             }
             if todo.isOpen {
@@ -312,7 +319,7 @@ struct TodoRow: View {
                 Text(NXFormat.day(done)).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
             }
         }
-        .frame(minHeight: 30)
+        .frame(minHeight: narrow ? 40 : 30)
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .hoverHighlight(radius: NX.Radius.small)

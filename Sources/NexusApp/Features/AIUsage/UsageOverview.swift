@@ -2,165 +2,102 @@ import Charts
 import NexusCore
 import SwiftUI
 
-/// Overview tab: one period and tool filter drive the KPIs, chart, splits, model table and feed.
+/// Overview tab: what the usage would cost, what is left of the official limits, when it happened and on
+/// which models. One period and one tool drive every figure, and no figure appears twice.
 struct UsageOverview: View {
   let store: LocalUsageStore
+  let prices: PriceUpdater
   @Binding var range: UsageRange
   @Binding var source: LocalSource?
-  var showCalls: () -> Void
+  var show: (UsageTab) -> Void
   @Environment(AppContainer.self) private var container
   @State private var metric: UsageMetric = .cost
   @State private var selection: Date?
-  @State private var hoveredModel: String?
-  @State private var sort = [KeyPathComparator(\UsageModelRow.costSort, order: .reverse)]
-  @State private var width: CGFloat = 1000
+  /// The part of the ring that is pointed at, on the ring or in the table.
+  @State private var pointed: String?
+  @State private var width: CGFloat = 932
 
   var body: some View {
     let d = UsageDashboard(store.snapshot, range: range, source: source, now: container.now)
-    VStack(alignment: .leading, spacing: NX.Space.xl) {
-      controls(d)
-      kpis(d)
-      UsageLimits(snapshot: store.snapshot, source: source, used: d.sources.filter { d.bySource[$0] != nil })
+    VStack(alignment: .leading, spacing: 28) {
+      VStack(alignment: .leading, spacing: 20) {
+        controls
+        headline(d)
+      }
+      UsageLimits(snapshot: store.snapshot, source: source)
+      UsageNotices(store: store, prices: prices, totals: d.totals, show: show)
       if wide {
-        HStack(alignment: .top, spacing: 40) {
+        HStack(alignment: .top, spacing: 36) {
           chart(d)
-          splits(d).frame(width: 264)
+          aside(d).frame(width: Self.asideWidth)
         }
       } else {
         chart(d)
-        splits(d)
+        aside(d)
       }
       models(d)
-      UsageFeed(store: store, source: source, showCalls: showCalls)
+      UsageFeed(store: store, source: source) { show(.calls) }
+      footnote(d)
     }
     .onChange(of: range) { selection = nil }
     .offeredWidth($width)
   }
 
-  /// Room for the ring beside the chart, and for every column of the table.
-  private var wide: Bool { width >= 860 }
+  /// Room for figures beside the chart, and for every column of the table.
+  private var wide: Bool { width >= 760 }
+  private static let asideWidth: CGFloat = 212
 
   // MARK: Controls
 
-  private func controls(_ d: UsageDashboard) -> some View {
-    // Full caption, then dates only, then two rows as the window narrows.
-    FoldingRow {
-      rangePicker
-      sourcePicker
-      ViewThatFits(in: .horizontal) {
-        Text(L("%@ · API list prices, not a bill", period(d))).fixedSize()
-        Text(period(d)).fixedSize()
+  private var controls: some View {
+    let used = store.snapshot.sources.filter { (store.snapshot.coverage[$0]?.total ?? 0) > 0 }
+    return HStack(spacing: NX.Space.xl) {
+      QuietTabs(title: L("Range"), selection: $range, options: UsageRange.allCases.map { ($0, $0.title) })
+      if used.count > 1 {
+        QuietMenu(title: L("Source"), selection: $source, options: [(nil, L("All sources"))] + used.map { ($0, $0.rawValue) })
       }
-      .font(NX.Font.caption).foregroundStyle(NX.textSecondary).padding(.leading, NX.Space.m)
+      Spacer(minLength: 0)
+      UsagePulse(store: store, prices: prices) { show(.quality) }
     }
-    .labelsHidden()
   }
-
-  private var rangePicker: some View {
-    Picker(L("Range"), selection: $range) {
-      ForEach(UsageRange.allCases) { Text($0.title).tag($0) }
-    }
-    .pickerStyle(.segmented).fixedSize()
-  }
-
-  private var sourcePicker: some View { SourcePicker(sources: store.snapshot.sources, source: $source) }
 
   private func period(_ d: UsageDashboard) -> String {
     d.range == .today ? NXFormat.day(d.last) : NXFormat.day(d.first) + " – " + NXFormat.day(d.last)
   }
 
-  // MARK: KPIs
+  // MARK: Figures
 
-  /// The cost leads; the three figures behind it stand beside it, or below it in a narrow window.
-  private func kpis(_ d: UsageDashboard) -> some View {
+  private func headline(_ d: UsageDashboard) -> some View {
     let t = d.totals
-    return ViewThatFits(in: .horizontal) {
-      HStack(alignment: .top, spacing: 40) { hero(d, t); Spacer(minLength: 0); figures(d, t) }
-      VStack(alignment: .leading, spacing: NX.Space.l) { hero(d, t); HStack(alignment: .top, spacing: 32) { figures(d, t) } }
-    }
-    .monospacedDigit()
-  }
-
-  private func hero(_ d: UsageDashboard, _ t: UsageTotals) -> some View {
-    let coverage: String =
-      t.requests == 0
-      ? L("No requests in this period")
-      : t.fullyPriced
-        ? L("All %@ requests priced", NXFormat.integer(t.requests))
-        : L("Partial: %@ of %@ priced", NXFormat.integer(t.priced - t.estimated), NXFormat.integer(t.requests))
-    let estimated = t.estimated > 0 ? " · " + L("%@ by estimate", NXFormat.integer(t.estimated)) : ""
-    let doubtful = t.doubtful > 0 ? " · " + L("%@ uncertain not counted", t.doubtful) : ""
-    return VStack(alignment: .leading, spacing: 2) {
-      Text(L("API-equivalent cost")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-      HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Text(NXFormat.cost(t)).font(NX.Font.hero).contentTransition(.numericText())
-        if let text = d.costChangeText {
-          Text(d.range == .today ? L("vs yesterday %@", text) : L("vs previous %@", text)).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-            .help(d.range == .today ? L("Compares the finished hours of today with the same hours yesterday") : L("Compares finished days with as many days before; today is left out until it is over"))
-        }
-      }
-      .lineLimit(1).fixedSize()
-      HStack(spacing: 10) {
-        if t.cost > 0, let money = UsageMoney(d, container.settings) {
-          Text(L("Converts to %@", money.text)).help(money.explanation)
-        }
-        if let estimate = NXFormat.estimate(t) {
-          Text(L("plus %@ estimated", estimate)).help(L("Requests without a published price of their own, estimated from the closest version or with an assumption. Not part of the cost."))
-        }
-      }
-      .font(NX.Font.callout).foregroundStyle(NX.textSecondary).lineLimit(1).fixedSize()
-      Text(coverage + estimated + doubtful).font(NX.Font.callout).lineLimit(1).fixedSize()
-        .foregroundStyle(t.fullyPriced && t.doubtful == 0 ? NX.textSecondary : NX.warning)
-    }
-    .accessibilityElement(children: .combine)
-  }
-
-  @ViewBuilder private func figures(_ d: UsageDashboard, _ t: UsageTotals) -> some View {
-    let splits = d.sources.compactMap { s in
-      d.bySource[s].map { "\(s.rawValue) \(NXFormat.integer($0.requests))" }
-    }
-    let more = splits.count > 2 ? " · +\(splits.count - 2)" : ""
-    figure(L("New tokens"), NXFormat.tokens(t.newTokens, atLeast: t.atLeast.new)) {
-      VStack(alignment: .leading, spacing: 5) {
-        TokenMixBar(parts: mix(t))
-        mixLegend(t)
-      }
-      .fixedSize()
-      .help(t.uncounted > 0 ? LP("The log of %@ request does not say how many tokens it took.", "The logs of %@ requests do not say how many tokens they took.", t.uncounted) : "")
-    }
-    figure(L("Cache reads"), NXFormat.tokens(t.cached, atLeast: t.atLeast.cached)) {
-      Text(L("%@ of all tokens", NXFormat.percent(t.cacheShare))).help(L("%@ of all tokens, billed at cache rates", NXFormat.percent(t.cacheShare)))
-    }
-    figure(L("Requests"), NXFormat.integer(t.requests)) {
-      Text(splits.isEmpty ? " " : splits.prefix(2).joined(separator: " · ") + more).help(splits.joined(separator: " · "))
+    let tools = d.sources.compactMap { s in d.bySource[s].map { "\(s.rawValue) \(NXFormat.integer($0.requests))" } }
+    return Headline(label: L("API-equivalent cost") + " · " + period(d), value: NXFormat.cost(t), notes: notes(d)) {
+      MetricBlock(label: L("New tokens"), value: NXFormat.tokens(t.newTokens, atLeast: t.atLeast.new)).fixedSize()
+        .help(L("New input, cache writes and output")
+          + (t.uncounted > 0 ? "\n" + LP("The log of %@ request does not say how many tokens it took.", "The logs of %@ requests do not say how many tokens they took.", t.uncounted) : ""))
+      MetricBlock(label: L("Cache reads"), value: NXFormat.tokens(t.cached, atLeast: t.atLeast.cached), unit: t.cacheShare.map { L("%@ of all", NXFormat.percent($0)) }).fixedSize()
+        .help(L("%@ of all tokens, billed at cache rates", NXFormat.percent(t.cacheShare)))
+      MetricBlock(label: L("Requests"), value: NXFormat.integer(t.requests)).fixedSize()
+        .help(tools.joined(separator: "\n"))
     }
   }
 
-  private func mix(_ t: UsageTotals) -> [(TokenKind, Int?)] {
-    [(.fresh, t.fresh ?? t.atLeast.fresh), (.writes, t.writes ?? t.atLeast.writes), (.output, t.output ?? t.atLeast.output)]
-  }
-
-  private func mixLegend(_ t: UsageTotals) -> some View {
-    let parts = mix(t), all = parts.compactMap(\.1).reduce(0, +)
-    return HStack(spacing: 8) {
-      ForEach(parts, id: \.0) { kind, value in
-        HStack(spacing: 3) {
-          Circle().fill(kind.color).frame(width: 6, height: 6)
-          Text(kind.title + " " + (all > 0 ? NXFormat.percent(Double(value ?? 0) / Double(all)) : "—"))
-        }
-      }
+  private func notes(_ d: UsageDashboard) -> [(text: String, help: String)] {
+    let t = d.totals
+    guard t.requests > 0 else { return [(L("No requests in this period"), "")] }
+    let estimates = L("Requests without a published price of their own, estimated from the closest version or with an assumption. Not part of the cost.")
+    var notes = [(text: String, help: String)]()
+    if t.cost > 0, let money = UsageMoney(d, container.settings) { notes.append((L("Converts to %@", money.text), money.explanation)) }
+    if t.onlyEstimated { notes.append((L("estimated, no published price yet"), estimates)) }
+    if let change = d.costChangeText {
+      notes.append(
+        d.range == .today
+          ? (L("vs yesterday %@", change), L("Compares the finished hours of today with the same hours yesterday"))
+          : (L("vs previous %@", change), L("Compares finished days with as many days before; today is left out until it is over")))
     }
-    .lineLimit(1)
-  }
-
-  private func figure<Detail: View>(_ title: String, _ value: String, @ViewBuilder detail: () -> Detail) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-      Text(value).font(NX.Font.metricM).contentTransition(.numericText())
-      detail().font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+    if let estimate = NXFormat.estimate(t) {
+      notes.append((L("plus %@ estimated", estimate), estimates + "\n" + L("%@ of %@ requests", NXFormat.integer(t.estimated), NXFormat.integer(t.requests))))
     }
-    .lineLimit(1).fixedSize()
-    .accessibilityElement(children: .combine)
+    return notes
   }
 
   // MARK: Chart
@@ -173,31 +110,24 @@ struct UsageOverview: View {
     let named = d.slots.enumerated().filter { ($0.offset - (d.hourly ? 0 : d.slots.count - 1)) % step == 0 }.map(\.element)
     let selected = selection.flatMap { slot(for: $0, in: d, unit: unit) }
     let fmt: (Double) -> String = metric == .cost ? { NXFormat.usdShort($0) } : { NXFormat.compact($0) }
+    let highest = Dictionary(grouping: points, by: \.start).values.map { $0.map(\.value).reduce(0, +) }.max() ?? 0
     return VStack(alignment: .leading, spacing: NX.Space.m) {
-      // The legend moves below the title when it no longer fits beside the picker.
-      FoldingRow(alignment: .firstTextBaseline, middle: .trailing) {
-        SectionTitle(title: d.hourly ? L("Per hour") : L("Per day")).fixedSize().foregroundStyle(NX.textPrimary)
-        FlowLayout(spacing: 12) { legend(d, guessed) }
-        metricPicker
+      SectionTitle(title: d.hourly ? L("Per hour") : L("Per day"), detail: guessed ? L("Paler: estimated") : nil) {
+        QuietTabs(title: L("Metric"), selection: $metric, options: UsageMetric.allCases.map { ($0, $0.title) })
       }
-      .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
       Chart {
         ForEach(points) { p in
           BarMark(
-            x: .value(L("Time"), p.start, unit: unit), y: .value(metric.title, p.value), width: barWidth(d.slots.count)
+            x: .value(L("Time"), p.start, unit: unit), y: .value(metric.title, p.value), width: .fixed(barWidth(d.slots.count))
           )
           .foregroundStyle(by: .value(L("Source"), p.source.rawValue))
           .opacity((selected == nil || p.start == selected ? 1 : 0.4) * (p.estimated ? 0.45 : 1))
           .cornerRadius(3)
         }
-        if let selected {
-          RuleMark(x: .value(L("Time"), selected, unit: unit)).foregroundStyle(.clear)
-            .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) { tooltip(d, at: selected) }
-        }
       }
-      .chartForegroundStyleScale(
-        domain: d.sources.map(\.rawValue), range: d.sources.map(\.color))
+      .chartForegroundStyleScale(domain: d.sources.map(\.rawValue), range: d.sources.map { color($0, in: d) })
       .chartLegend(.hidden)
+      .chartYScale(domain: 0...(highest > 0 ? highest * 1.06 : 1))
       .chartYAxis {
         AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
           AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
@@ -215,40 +145,24 @@ struct UsageOverview: View {
           }
         }
       }
-      .chartOverlay { proxy in
-        GeometryReader { geo in
-          Rectangle().fill(.clear).contentShape(Rectangle()).onContinuousHover { phase in
-            guard case .active(let p) = phase, let frame = proxy.plotFrame else { selection = nil; return }
-            selection = proxy.value(atX: p.x - geo[frame].minX, as: Date.self)
-          }
-        }
+      .chartPointer($selection, mark: selected.map { slotMiddle($0, unit) }, gap: barWidth(d.slots.count) / 2 + 8) {
+        d.tip(at: selected ?? d.now, metric, tools: tools(d)) { color($0, in: d) }
       }
-      .frame(height: 230)
+      .frame(height: 220)
       .accessibilityLabel(L("Usage chart"))
     }
   }
 
-  private var metricPicker: some View {
-    Picker(L("Metric"), selection: $metric) {
-      ForEach(UsageMetric.allCases) { Text($0.title).tag($0) }
-    }
-    .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
-  }
+  private func tools(_ d: UsageDashboard) -> [LocalSource] { d.sources.filter { d.bySource[$0] != nil } }
 
-  /// The tools that have a bar in this period.
-  @ViewBuilder private func legend(_ d: UsageDashboard, _ guessed: Bool) -> some View {
-    if source == nil {
-      ForEach(d.sources.filter { d.bySource[$0] != nil }, id: \.self) { s in
-        HStack(spacing: 5) { SourceSwatch(source: s); Text(s.rawValue) }.foregroundStyle(NX.textSecondary).fixedSize()
-      }
-    }
-    if guessed { Text(L("Paler: estimated")).foregroundStyle(NX.textTertiary).fixedSize() }
-  }
+  /// Tools have colours only to be told apart. One that is alone is drawn like any other quantity, unless
+  /// it was picked from several and should stay the one it was.
+  private func color(_ s: LocalSource, in d: UsageDashboard) -> Color { tools(d).count > 1 || source != nil ? s.color : NX.data }
 
   /// Bars stay slim however few of them there are.
-  private func barWidth(_ count: Int) -> MarkDimension {
-    let slot = max(300, width - (wide ? 304 : 0) - 40) / CGFloat(max(1, count))
-    return .fixed(min(34, max(4, slot * 0.56)))
+  private func barWidth(_ count: Int) -> CGFloat {
+    let slot = max(300, width - (wide ? Self.asideWidth + 36 : 0) - 40) / CGFloat(max(1, count))
+    return min(34, max(4, slot * 0.56))
   }
 
   /// The slot under the pointer, unless it lies in the future.
@@ -257,178 +171,159 @@ struct UsageOverview: View {
     return start
   }
 
-  private func tooltip(_ d: UsageDashboard, at start: Date) -> some View {
-    let totals = d.sources.filter { d.bySource[$0] != nil }.map { ($0, d.totals(at: start, $0)) }
-    let values = totals.map { ($0.0, $0.1.value(metric)) }
-    let estimate = metric == .cost ? totals.map(\.1.estimatedCost).reduce(0, +) : 0
-    return VStack(alignment: .leading, spacing: 4) {
-      Text(d.hourly ? NXFormat.dateTime(start) : NXFormat.longDay(start)).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary)
-      ForEach(values, id: \.0) { s, v in tooltipRow(s.rawValue, v) { SourceSwatch(source: s) } }
-      if values.count > 1 { tooltipRow(L("Total"), values.map(\.1).reduce(0, +)) { Color.clear.frame(width: 8, height: 8) } }
-      if estimate > 0 { tooltipRow(L("Estimated in addition"), estimate.doubleValue) { Color.clear.frame(width: 8, height: 8) } }
-    }
-    .frame(width: 170)
-    .padding(.horizontal, 10).padding(.vertical, 8)
-    .background(NX.raised, in: RoundedRectangle(cornerRadius: NX.Radius.small, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: NX.Radius.small, style: .continuous).strokeBorder(NX.hairlineStrong))
-    .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
-  }
+  // MARK: Beside the chart
 
-  private func tooltipRow<Swatch: View>(_ name: String, _ value: Double, @ViewBuilder swatch: () -> Swatch) -> some View {
-    HStack(spacing: 6) {
-      swatch()
-      Text(name).foregroundStyle(NX.textSecondary)
-      Spacer(minLength: 8)
-      Text(format(value)).fontWeight(.medium).monospacedDigit()
-    }
-    .font(NX.Font.callout)
-  }
-
-  private func format(_ v: Double) -> String {
-    metric == .cost ? NXFormat.usd(Decimal(v)) : NXFormat.compact(v)
-  }
-
-  // MARK: Splits
-
-  /// A slice of the ring and its line beside it.
-  private struct Share: Identifiable { var id: String, name: String, hint: String, totals: UsageTotals, color: Color }
-
-  /// The five dearest models by name and the others as one. A model of which only the estimated cost
-  /// is known is as pale here as it is in the chart.
-  private func shares(_ d: UsageDashboard) -> [Share] {
-    let all = d.byModel.filter { $0.totals.spent > 0 }
-    var parts = all.prefix(5).enumerated().map { i, m in
-      Share(id: m.id, name: modelName(m.model), hint: m.model, totals: m.totals, color: NX.share(i).opacity(m.totals.onlyEstimated ? 0.45 : 1))
-    }
-    let others = all.dropFirst(5)
-    if !others.isEmpty {
-      var sum = UsageTotals()
-      for m in others { sum.add(m.totals) }
-      parts.append(Share(id: "rest", name: L("%@ more in the table below", others.count), hint: listed(others.map(\.model)), totals: sum, color: NX.share(5)))
-    }
-    return parts
-  }
-
-  /// Which model the money goes to.
-  private func splits(_ d: UsageDashboard) -> some View {
-    let total = max(d.totals.spent.doubleValue, 0.000_001)
-    let parts = shares(d)
-    let shown = parts.first { $0.id == hoveredModel }
-    let ring = ShareRing(slices: parts.map { .init(id: $0.id, value: $0.totals.spent.doubleValue, color: $0.color) }, hovered: $hoveredModel) {
-        VStack(spacing: 1) {
-          Text(shown.map { NXFormat.percent($0.totals.spent.doubleValue / total) } ?? NXFormat.cost(d.totals)).font(NX.Font.metricS)
-          Text(shown.map(\.name) ?? NXFormat.estimate(d.totals).map { "+ " + $0 } ?? L("Total")).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-        }
-        .lineLimit(1).minimumScaleFactor(0.7)
-      }
-      .frame(width: 140)
-    let list = VStack(spacing: 0) {
-        ForEach(parts) { m in
-          HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(m.color).frame(width: 10, height: 10)
-            Text(m.name).lineLimit(1).truncationMode(.middle).help(m.hint)
-            Spacer(minLength: 4)
-            Text([NXFormat.cost(m.totals), NXFormat.estimate(m.totals)].compactMap { $0 }.joined(separator: " + ")).fontWeight(.medium)
+  /// Whose bars these are, and what the new tokens consist of.
+  private func aside(_ d: UsageDashboard) -> some View {
+    let tools = tools(d)
+    let layout = wide ? AnyLayout(VStackLayout(alignment: .leading, spacing: 22)) : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
+    return layout {
+      if tools.count > 1 {
+        VStack(alignment: .leading, spacing: 8) {
+          SectionTitle(title: L("By Tool")).frame(minHeight: 24)
+          ForEach(tools, id: \.self) { s in
+            HStack(spacing: 7) {
+              SourceSwatch(source: s)
+              Text(s.rawValue).foregroundStyle(NX.textSecondary)
+              Spacer(minLength: 8)
+              Text((d.bySource[s] ?? UsageTotals()).text(metric)).fontWeight(.medium)
+            }
           }
-          .font(NX.Font.callout).monospacedDigit()
-          .padding(.horizontal, 6).frame(height: 26)
-          .background(hoveredModel == m.id ? NX.hover : .clear, in: RoundedRectangle(cornerRadius: NX.Radius.small, style: .continuous))
-          .contentShape(Rectangle())
-          .onHover { hoveredModel = $0 ? m.id : nil }
         }
       }
-    return VStack(alignment: .leading, spacing: NX.Space.m) {
-      SectionTitle(title: L("By Model"))
-      if wide {
-        ring.frame(maxWidth: .infinity).padding(.vertical, 4)
-        list
-      } else {
-        HStack(alignment: .center, spacing: 32) { ring; list }.padding(.vertical, 4)
+      VStack(alignment: .leading, spacing: 8) {
+        SectionTitle(title: L("New Tokens by Kind")).frame(minHeight: 24)
+        TokenMix(totals: d.totals, kinds: [.fresh, .writes, .output])
       }
     }
+    .font(NX.Font.callout).monospacedDigit().lineLimit(1)
   }
 
   // MARK: Models
 
+  /// A slice of the ring. Its colour marks the same models in the table.
+  private struct Share: Identifiable { var id: String, name: String, value: Double, color: Color }
+
+  /// The five dearest models by name and the others as one, the dearest the darkest.
+  private func shares(_ d: UsageDashboard) -> [Share] {
+    let all = d.byModel.filter { $0.totals.spent > 0 }
+    var parts = all.prefix(5).enumerated().map { i, m in Share(id: m.id, name: modelName(m.model), value: m.costSort, color: NX.share(i)) }
+    let others = all.dropFirst(5)
+    if !others.isEmpty { parts.append(Share(id: Self.rest, name: L("%@ others", others.count), value: others.map(\.costSort).reduce(0, +), color: NX.share(5))) }
+    return parts
+  }
+  private static let rest = "rest"
+
   private func models(_ d: UsageDashboard) -> some View {
-    let rows = d.models.sorted(using: sort)
-    return VStack(alignment: .leading, spacing: NX.Space.s) {
-      SectionTitle(title: L("Models")) {
-        Text(L("Click a column to sort · new = new input + cache write + output")).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-      }
-      if rows.isEmpty {
-        Text(L("No local events in this period")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-      } else {
-        // A narrow window shows the kinds of tokens as one sum instead of pushing the cost out of sight.
-        Group {
-          if wide {
-            Table(rows, sortOrder: $sort) { nameColumns; kindColumns; costAndMixColumns }
-          } else {
-            Table(rows, sortOrder: $sort) { nameColumns; sumColumns; costColumn }
+    let parts = shares(d)
+    func part(_ r: UsageModelRow) -> Share? { parts.first { $0.id == r.model } ?? (r.costSort > 0 ? parts.first { $0.id == Self.rest } : nil) }
+    let total = max(parts.map(\.value).reduce(0, +), 0.000_001)
+    let shown = parts.first { $0.id == pointed } ?? parts.first
+    let table = QuietTable(
+      d.models, columns: columns(d, marks: parts.count > 1) { part($0)?.color ?? NX.track }, sortedBy: L("Cost"),
+      lit: { r in pointed != nil && part(r)?.id == pointed }, point: { pointed = $0.flatMap { part($0)?.id } }
+    ) { ModelDetail(row: $0) }
+    return VStack(alignment: .leading, spacing: NX.Space.xs) {
+      // One model alone is the whole; its share would say nothing.
+      if let shown, parts.count > 1 {
+        if wide {
+          SectionTitle(title: L("By Model"))
+          HStack(alignment: .top, spacing: 36) {
+            ShareRing(slices: parts.map { .init(id: $0.id, value: $0.value, color: $0.color) }, lineWidth: 17, hovered: $pointed) {
+              VStack(spacing: 1) {
+                Text(NXFormat.percent(shown.value / total)).font(NX.Font.metricM)
+                Text(shown.name).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
+              }
+              .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(width: 148).padding(.top, 14)
+            table
           }
+        } else {
+          SectionTitle(title: L("By Model"), detail: NXFormat.percent(shown.value / total) + " " + shown.name).lineLimit(1)
+          bar(parts, total).padding(.top, NX.Space.xs)
+          table
         }
-        .tableStyle(.inset(alternatesRowBackgrounds: false))
-        .scrollContentBackground(.hidden)
-        .monospacedDigit()
-        .environment(\.defaultMinListRowHeight, 26)
-        .frame(height: CGFloat(rows.count) * 26 + 34)
-        .scrollDisabled(true)
+      } else {
+        SectionTitle(title: L("By Model"))
+        if d.models.isEmpty { Text(L("No local events in this period")).font(NX.Font.callout).foregroundStyle(NX.textSecondary) } else { table }
       }
     }
   }
 
-  private typealias Order = KeyPathComparator<UsageModelRow>
-
-  @TableColumnBuilder<UsageModelRow, Order> private var nameColumns: some TableColumnContent<UsageModelRow, Order> {
-    TableColumn(L("Model"), value: \.model) { r in
-      Text(modelName(r.model)).font(NX.Font.mono).lineLimit(1).truncationMode(.middle).help(r.model)
+  /// The ring laid out straight, where the window is too narrow for a ring beside the table.
+  private func bar(_ parts: [Share], _ total: Double) -> some View {
+    GeometryReader { geo in
+      let room = max(0, geo.size.width - CGFloat(parts.count - 1) * 2)
+      HStack(spacing: 2) {
+        ForEach(parts) { p in
+          RoundedRectangle(cornerRadius: 3).fill(p.color).opacity(pointed == nil || pointed == p.id ? 1 : 0.35)
+            .frame(width: room * p.value / total)
+            .onHover { pointed = $0 ? p.id : nil }
+        }
+      }
     }
-    .width(min: 110, ideal: 128)
-    TableColumn(L("Source"), value: \.source.rawValue) { r in
-      HStack(spacing: 6) { SourceSwatch(source: r.source); Text(r.source.rawValue) }
+    .frame(height: 12)
+    .accessibilityHidden(true)
+  }
+
+  private func columns(_ d: UsageDashboard, marks: Bool, color: @escaping (UsageModelRow) -> Color) -> [QuietColumn<UsageModelRow>] {
+    let several = tools(d).count > 1
+    func tokens(_ title: String, _ sum: @escaping (UsageTotals) -> (Int?, Int), muted: Bool = false) -> QuietColumn<UsageModelRow> {
+      .figure(title, width: 70, order: { r in let s = sum(r.totals); return Double(s.0 ?? s.1) }) { r in
+        let s = sum(r.totals)
+        return Text(NXFormat.tokens(s.0, atLeast: s.1)).foregroundStyle(muted ? NX.textSecondary : NX.textPrimary)
+      }
     }
-    .width(min: 110, ideal: 112)
-    TableColumn(L("Requests"), value: \.requests) { r in number(r.totals.requests) }.width(min: 48, ideal: 50)
-  }
-
-  @TableColumnBuilder<UsageModelRow, Order> private var kindColumns: some TableColumnContent<UsageModelRow, Order> {
-    TableColumn(L("New input"), value: \.freshSort) { r in tokens(r.totals.fresh, r.totals.atLeast.fresh) }.width(min: 50, ideal: 56)
-    TableColumn(L("Cache write"), value: \.writesSort) { r in tokens(r.totals.writes, r.totals.atLeast.writes) }.width(min: 50, ideal: 56)
-    TableColumn(L("Output"), value: \.outputSort) { r in tokens(r.totals.output, r.totals.atLeast.output) }.width(min: 50, ideal: 56)
-    TableColumn(L("Cache read"), value: \.cachedSort) { r in tokens(r.totals.cached, r.totals.atLeast.cached, muted: true) }.width(min: 52, ideal: 60)
-  }
-
-  @TableColumnBuilder<UsageModelRow, Order> private var sumColumns: some TableColumnContent<UsageModelRow, Order> {
-    TableColumn(L("New tokens"), value: \.newSort) { r in tokens(r.totals.newTokens, r.totals.atLeast.new) }.width(min: 60, ideal: 66)
-    TableColumn(L("Cache read"), value: \.cachedSort) { r in tokens(r.totals.cached, r.totals.atLeast.cached, muted: true) }.width(min: 58, ideal: 62)
-  }
-
-  @TableColumnBuilder<UsageModelRow, Order> private var costColumn: some TableColumnContent<UsageModelRow, Order> {
-    TableColumn(L("Cost"), value: \.costSort) { r in
-      Text((r.totals.isPartial && !r.totals.onlyEstimated ? "≥ " : "") + NXFormat.cost(r.totals))
-        .fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .trailing)
-        .help(L("Priced %@/%@", r.totals.priced - r.totals.estimated, r.totals.requests)
-          + (r.totals.estimated > 0 ? " · " + L("%@ by estimate", NXFormat.integer(r.totals.estimated)) + " (≈ \(NXFormat.usd(r.totals.estimatedCost)))" : ""))
+    let name = QuietColumn<UsageModelRow>.name(L("Model"), order: { $0.model }, help: { $0.model }) { r in
+      let label = Text(modelName(r.model)).font(NX.Font.mono) + Text(several ? "  " + r.source.rawValue : "").font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+      return marks ? swatch(color(r)) + label : label
     }
-    .width(min: 76, ideal: 80)
-  }
-
-  @TableColumnBuilder<UsageModelRow, Order> private var costAndMixColumns: some TableColumnContent<UsageModelRow, Order> {
-    costColumn
-    TableColumn(L("Mix")) { (r: UsageModelRow) in
-      TokenMixBar(parts: mix(r.totals) + [(.cached, r.totals.cached ?? r.totals.atLeast.cached)])
-        .help(L("Cache reads %@", NXFormat.percent(r.totals.cacheShare)))
+    let requests = QuietColumn<UsageModelRow>.figure(L("Requests"), width: 56, order: { Double($0.requests) }) { Text(NXFormat.integer($0.totals.requests)) }
+    let kinds =
+      wide
+      ? [tokens(L("New input"), { ($0.fresh, $0.atLeast.fresh) }), tokens(L("Cache write"), { ($0.writes, $0.atLeast.writes) }), tokens(L("Output"), { ($0.output, $0.atLeast.output) })]
+      : [tokens(L("New tokens"), { ($0.newTokens, $0.atLeast.new) })]
+    let cached = tokens(L("Cache read"), { ($0.cached, $0.atLeast.cached) }, muted: true)
+    let cost = QuietColumn<UsageModelRow>.figure(L("Cost"), width: 84, order: { $0.costSort }) { r in
+      Text((r.totals.isPartial && !r.totals.onlyEstimated ? "≥ " : "") + NXFormat.cost(r.totals)).fontWeight(.semibold)
     }
-    .width(min: 48, ideal: 64)
+    return [name, requests] + kinds + [cached, cost]
   }
 
-  private func number(_ v: Int) -> some View {
-    Text(NXFormat.integer(v)).frame(maxWidth: .infinity, alignment: .trailing)
+  /// What the figures are, said once at the end of the page.
+  private func footnote(_ d: UsageDashboard) -> some View {
+    let limited = Set(store.snapshot.limits(of: source, now: container.now).map(\.source)), silent = tools(d).filter { !limited.contains($0) }
+    return Text(
+      L("API list prices, not a bill or remaining quota.")
+        + (limited.isEmpty || silent.isEmpty ? "" : " " + L("The logs of %@ do not state any limits.", listed(silent.map(\.rawValue)))))
+      .font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
   }
-  private func tokens(_ sum: Int?, _ atLeast: Int, muted: Bool = false) -> some View {
-    Text(NXFormat.tokens(sum, atLeast: atLeast))
-      .foregroundStyle(muted ? NX.textSecondary : NX.textPrimary)
-      .frame(maxWidth: .infinity, alignment: .trailing)
+}
+
+/// One model in full: the kinds of tokens in proportion, and how much of it has a price.
+private struct ModelDetail: View {
+  let row: UsageModelRow
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(modelName(row.model)).font(NX.Font.cardTitle).textSelection(.enabled)
+        Text(row.source.rawValue + " · " + (row.totals.requests == 1 ? L("%@ request", 1) : L("%@ requests", NXFormat.integer(row.totals.requests)))).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
+      }
+      TokenMix(totals: row.totals, kinds: TokenKind.allCases)
+      Text(pricing).font(NX.Font.caption).foregroundStyle(NX.textTertiary).fixedSize(horizontal: false, vertical: true)
+    }
+    .font(NX.Font.callout).monospacedDigit()
+    .padding(NX.Space.l).frame(width: 280)
+  }
+
+  private var pricing: String {
+    let t = row.totals
+    var parts = [L("Priced %@/%@", NXFormat.integer(t.priced - t.estimated), NXFormat.integer(t.requests))]
+    if t.estimated > 0 { parts.append(L("%@ by estimate", NXFormat.integer(t.estimated)) + " (≈ \(NXFormat.usd(t.estimatedCost)))") }
+    if t.doubtful > 0 { parts.append(L("%@ uncertain not counted", t.doubtful)) }
+    return parts.joined(separator: " · ")
   }
 }
 
@@ -436,65 +331,29 @@ struct UsageOverview: View {
 struct UsageFeed: View {
   let store: LocalUsageStore
   var source: LocalSource?
-  var limit = 8
-  var showCalls: (() -> Void)?
+  var limit = 5
+  var showAll: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    let rows = store.snapshot.recent.filter { source == nil || $0.source == source }.prefix(limit)
-    VStack(alignment: .leading, spacing: 0) {
-        SectionTitle(title: L("Latest calls")) {
-          if let showCalls { Button(L("Show All"), action: showCalls).buttonStyle(.quiet) }
-        }
+    let rows = Array(store.snapshot.recent.lazy.filter { source == nil || $0.source == source }.prefix(limit))
+    let several = store.snapshot.coverage.values.filter { $0.total > 0 }.count > 1
+    VStack(alignment: .leading, spacing: NX.Space.xs) {
+      SectionTitle(title: L("Latest calls")) { Button(L("Show All"), action: showAll).buttonStyle(.quiet).padding(.trailing, -7) }
         .help(store.watching ? L("New records appear here about half a second after they are written") : "")
-        .padding(.bottom, NX.Space.xs)
-        if rows.isEmpty {
-          Text(L("No usage events found. Check access or wait for new records."))
-            .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-        }
+      if rows.isEmpty {
+        Text(L("No usage events found. Check access or wait for new records.")).font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+      } else {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          VStack(spacing: 0) {
-            ForEach(rows) { row in
-              FeedRow(row: row, now: context.date)
-                .transition(.opacity)
-            }
-          }
+          QuietTable(
+            rows,
+            columns: [
+              .name(L("Time"), width: 84, help: \.captured) { Text(NXFormat.relative($0.time, now: context.date)).foregroundStyle(NX.textSecondary) },
+              CallColumn.model(marked: several), CallColumn.new, CallColumn.cacheRead, CallColumn.cost,
+            ])
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: rows.first?.id)
-    }
-  }
-}
-
-private struct FeedRow: View {
-  let row: UsageDetail
-  let now: Date
-
-  var body: some View {
-    HStack(spacing: 12) {
-      Text(NXFormat.relative(row.time, now: now)).foregroundStyle(NX.textSecondary)
-        .frame(width: 70, alignment: .leading).help(NXFormat.dateTime(row.time))
-      HStack(spacing: 6) {
-        SourceSwatch(source: row.source)
-        Text(row.source.rawValue)
       }
-      .frame(width: 112, alignment: .leading)
-      Text(modelName(row.model)).font(NX.Font.monoSmall).lineLimit(1).frame(minWidth: 96, maxWidth: 240, alignment: .leading)
-        .help(row.model).layoutPriority(1)
-      Text(
-        L(
-          "New %@ · cache read %@", row.newTokens.map { NXFormat.compact(Double($0)) } ?? "—",
-          row.cached.map { NXFormat.compact(Double($0)) } ?? "—")
-      )
-      .foregroundStyle(NX.textSecondary).frame(maxWidth: 200, alignment: .leading)
-      Spacer(minLength: 0)
-      Text(row.uncertain ? L("Not counted") : costText(NXFormat.usd(row.cost), estimated: row.estimated))
-        .fontWeight(.semibold).frame(width: 78, alignment: .trailing)
-      CaptureChip(detail: row).frame(width: 72, alignment: .trailing)
     }
-    .font(NX.Font.callout).monospacedDigit().lineLimit(1)
-    .padding(.horizontal, 8).frame(height: 32)
-    .hoverHighlight(radius: NX.Radius.small)
-    .padding(.horizontal, -8)
-    .accessibilityElement(children: .combine)
   }
 }

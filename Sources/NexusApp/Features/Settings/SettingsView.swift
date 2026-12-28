@@ -94,13 +94,13 @@ struct GeneralSettings: View {
                     Label(L("Language"), systemImage: "globe")
                 }
                 .pickerStyle(.segmented)
-                Text(L("Switches immediately. System-provided menus (Edit, Window) follow after the next launch."))
-                    .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
                 Picker(L("Appearance"), selection: setting(container, \.appearance)) {
                     ForEach(AppearancePreference.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            } header: { Text(L("Interface")) }
+            } header: { Text(L("Interface")) } footer: {
+                Text(L("Switches immediately. System-provided menus (Edit, Window) follow after the next launch."))
+            }
 
             Section {
                 HStack {
@@ -407,8 +407,8 @@ struct MenuBarSettings: View {
         Form {
             Section {
                 Toggle(L("Show NEXUS in the menu bar"), isOn: setting(container, \.showMenuBarExtra))
+            } footer: {
                 Text(L("With the menu bar item on, closing the main window keeps NEXUS running at a low sampling rate."))
-                    .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
             }
             Section {
                 ForEach(MenuBarItem.allCases) { item in
@@ -453,12 +453,13 @@ struct PrivacySettingsView: View {
                     Button(L("Export Configuration…")) { export() }
                     Button(L("Import Configuration…")) { pickImport() }
                 }
-                Button(L("Import servers…")) { showInfrastructure = true }
-                    .disabled(container.mode != .live)
-                if container.mode != .live { Text(L("Switch to Live mode first.")).foregroundStyle(.secondary) }
+                HStack {
+                    Button(L("Import servers…")) { showInfrastructure = true }.disabled(container.mode != .live)
+                    if container.mode != .live { Text(L("Switch to Live mode first.")).font(NX.Font.callout).foregroundStyle(NX.textTertiary) }
+                }
+            } header: { Text(L("Export & import")) } footer: {
                 Text(L("Secrets are never exported. Imported servers arrive with monitoring switched off."))
-                    .font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-            } header: { Text(L("Export & import")) }
+            }
             Section {
                 if let f = footprint {
                     LabeledContent(L("Local history rows"), value: "\(f.local.0 + f.local.1)")

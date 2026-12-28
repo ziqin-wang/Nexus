@@ -47,6 +47,71 @@ func slotMiddle(_ date: Date, _ unit: Calendar.Component) -> Date {
     return slot.start.addingTimeInterval(slot.duration / 2)
 }
 
+/// Where the name of a date stands below a chart: under its time. Only at the very edges it grows inwards,
+/// or it would be cut off.
+func labelAnchor(_ date: Date?, in period: ClosedRange<Date>) -> UnitPoint {
+    let span = period.upperBound.timeIntervalSince(period.lowerBound)
+    guard let date, span > 0 else { return .top }
+    let place = date.timeIntervalSince(period.lowerBound) / span
+    return place > 0.93 ? .topTrailing : place < 0.07 ? .topLeading : .top
+}
+
+/// What a chart says about the place under the pointer.
+struct ChartTip: View {
+    var title: String
+    var rows: [(name: String, value: String, color: Color?)]
+    var width: CGFloat = 190
+
+    var fullWidth: CGFloat { width + 20 }
+
+    /// Narrower where there is little room beside what is pointed at.
+    func fitting(_ room: CGFloat) -> ChartTip {
+        ChartTip(title: title, rows: rows, width: min(width, max(100, room - 20)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(NX.Font.captionMedium).foregroundStyle(NX.textSecondary).monospacedDigit()
+            ForEach(rows.indices, id: \.self) { i in
+                HStack(spacing: 6) {
+                    if rows.contains(where: { $0.color != nil }) { RoundedRectangle(cornerRadius: 2).fill(rows[i].color ?? .clear).frame(width: 8, height: 8) }
+                    Text(rows[i].name).foregroundStyle(NX.textSecondary)
+                    Spacer(minLength: NX.Space.s)
+                    Text(rows[i].value).fontWeight(.medium).monospacedDigit()
+                }
+                .font(NX.Font.callout)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7).frame(width: width)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(NX.raised, in: RoundedRectangle(cornerRadius: NX.Radius.small, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: NX.Radius.small, style: .continuous).strokeBorder(NX.hairlineStrong))
+        .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
+    }
+}
+
+extension View {
+    /// Follows the pointer over a chart with dates along its base. The tip stands beside `mark`, on the
+    /// side that has room, and hides nothing of what is pointed at.
+    func chartPointer(_ date: Binding<Date?>, mark: Date?, gap: CGFloat = 12, tip: @escaping () -> ChartTip) -> some View {
+        chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle()).onContinuousHover { phase in
+                    guard case .active(let p) = phase, let frame = proxy.plotFrame else { date.wrappedValue = nil; return }
+                    date.wrappedValue = proxy.value(atX: p.x - geo[frame].minX, as: Date.self)
+                }
+                if let mark, let frame = proxy.plotFrame, let offset = proxy.position(forX: mark) {
+                    // It may reach a little into the margins of the page.
+                    let x = geo[frame].minX + offset, margin: CGFloat = 10, left = x - gap + margin, right = geo.size.width - x - gap + margin
+                    let tip = tip().fitting(max(left, right))
+                    tip.offset(x: tip.fullWidth <= right ? x + gap : max(-margin, x - gap - tip.fullWidth), y: geo[frame].minY)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+
 /// Line chart for time series with a crosshair + tooltip on hover, a recessive grid and
 /// a stable domain so streaming updates do not cause layout jumps.
 struct TimeSeriesChart: View {
@@ -91,7 +156,6 @@ struct TimeSeriesChart: View {
                 Text(L("Collecting data…")).font(NX.Font.callout).foregroundStyle(NX.textTertiary)
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
-                    .overlay(alignment: .bottom) { Rectangle().fill(NX.hairline).frame(height: 1) }
             } else {
                 chart.frame(height: height)
             }
@@ -135,7 +199,8 @@ struct TimeSeriesChart: View {
         .chartXScale(range: .plotDimension(startPadding: 0, endPadding: 6))
         .chartLegend(.hidden)
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+            // Three lines are enough to read a height by; a percentage has them at 0, 50 and 100.
+            AxisMarks(position: .leading, values: yDomain == 0...100 ? .stride(by: 50) : .automatic(desiredCount: 3)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(NX.hairline)
                 AxisValueLabel {
                     if let v = value.as(Double.self) { Text(style.axis(v)).font(.system(size: 10)).foregroundStyle(NX.textTertiary) }
@@ -143,11 +208,9 @@ struct TimeSeriesChart: View {
             }
         }
         .chartXAxis {
-            if let stride = xStride {
+            if let stride = xStride, let x = resolvedX {
                 AxisMarks(values: .stride(by: stride.component, count: stride.count)) { value in
-                    // The outer labels grow inwards, so they never clip at the edges of the plot.
-                    AxisValueLabel(format: axisDateFormat, anchor: value.index == value.count - 1 ? .topTrailing : value.index == 0 ? .topLeading : .top)
-                        .font(.system(size: 10)).foregroundStyle(NX.textTertiary)
+                    AxisValueLabel(format: axisDateFormat, anchor: labelAnchor(value.as(Date.self), in: x)).font(.system(size: 10)).foregroundStyle(NX.textTertiary)
                 }
             } else {
                 AxisMarks(values: .automatic(desiredCount: 4)) { _ in
@@ -155,28 +218,7 @@ struct TimeSeriesChart: View {
                 }
             }
         }
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                Rectangle().fill(.clear).contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location):
-                            guard let frame = proxy.plotFrame else { return }
-                            let x = location.x - geo[frame].origin.x
-                            hoverDate = proxy.value(atX: x, as: Date.self)
-                        case .ended:
-                            hoverDate = nil
-                        }
-                    }
-                if let hoverDate, let frame = proxy.plotFrame, let xPos = proxy.position(forX: hoverDate) {
-                    let plot = geo[frame]
-                    tooltip(for: hoverDate)
-                        .fixedSize()
-                        .position(x: min(max(plot.minX + xPos, plot.minX + 70), plot.maxX - 70), y: plot.minY + 24)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
+        .chartPointer($hoverDate, mark: hoverDate) { tip(at: hoverDate ?? .distantPast) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(series.map { "\($0.name): \($0.points.last.map { style.format($0.value) } ?? L("no data"))" }.joined(separator: ", "))
     }
@@ -202,24 +244,11 @@ struct TimeSeriesChart: View {
         resolvedX.map(TimeAxis.format) ?? .nxDateTime.hour().minute()
     }
 
-    private func tooltip(for date: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(date, format: .nxDateTime.hour().minute().second()).font(NX.Font.caption).foregroundStyle(NX.textSecondary)
-            ForEach(series) { s in
-                if let p = nearest(s.points, to: date) {
-                    HStack(spacing: 5) {
-                        Circle().fill(s.color).frame(width: 6, height: 6)
-                        if series.count > 1 { Text(s.name).font(NX.Font.caption).foregroundStyle(NX.textSecondary) }
-                        Text(style.format(p.value)).font(NX.Font.captionMedium).monospacedDigit()
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NX.hairline))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+    private func tip(at date: Date) -> ChartTip {
+        let days = resolvedX.map { $0.upperBound.timeIntervalSince($0.lowerBound) > 80_000 } ?? false
+        return ChartTip(
+            title: days ? NXFormat.dateTime(date) : date.formatted(.nxDateTime.hour().minute().second()),
+            rows: series.compactMap { s in nearest(s.points, to: date).map { (s.name, style.format($0.value), s.color) } }, width: 150)
     }
 }
 
@@ -227,30 +256,5 @@ private struct OptionalXDomain: ViewModifier {
     var domain: ClosedRange<Date>?
     func body(content: Content) -> some View {
         if let domain { content.chartXScale(domain: domain) } else { content }
-    }
-}
-
-/// Stat line under charts: current / average / peak.
-struct SeriesStatsRow: View {
-    var stats: SeriesStatistics
-    var style: ValueStyle
-
-    var body: some View {
-        HStack(spacing: NX.Space.l) {
-            stat(L("Now"), stats.latest)
-            stat(L("Average"), stats.average)
-            stat(L("Peak"), stats.peak)
-            stat(L("Low"), stats.minimum)
-            Spacer()
-        }
-    }
-
-    private func stat(_ label: String, _ v: Double?) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
-            Text(v.map(style.format) ?? "—").font(NX.Font.captionMedium).monospacedDigit()
-        }
-        .lineLimit(1)
-        .fixedSize()
     }
 }

@@ -2,117 +2,84 @@ import NexusCore
 import SwiftUI
 
 extension UsageDetail {
-  // Non-optional keys for table sorting; missing values sort first.
-  var freshSort: Int { fresh ?? -1 }
-  var writesSort: Int { writes ?? -1 }
-  var outputSort: Int { output ?? -1 }
-  var cachedSort: Int { cached ?? -1 }
-  var newSort: Int { newTokens ?? -1 }
-  var costSort: Double { cost?.doubleValue ?? -1 }
+  /// When exactly, and how the call got into the index.
+  var captured: String {
+    let how =
+      uncertain
+      ? L("Its starting state could not be verified. Listed, not counted.")
+      : live ? L("Captured within 120 seconds of being written") : L("Read by a catch-up pass or after a restart")
+    return NXFormat.dateTime(time) + "\n" + how
+  }
 }
 
-/// Call details tab: the most recent indexed calls with filters.
+/// The columns every list of calls is made of.
+@MainActor enum CallColumn {
+  /// With a colour for the tool where there are several.
+  static func model(marked: Bool) -> QuietColumn<UsageDetail> {
+    .name(L("Model"), order: { $0.model }, help: { $0.model }) { r in
+      let label = Text(modelName(r.model)).font(NX.Font.mono) + Text("  " + r.source.rawValue).font(NX.Font.caption).foregroundStyle(NX.textTertiary)
+      return marked ? swatch(r.source.color) + label : label
+    }
+  }
+  static var new: QuietColumn<UsageDetail> { count(L("New tokens"), \.newTokens) }
+  static var cacheRead: QuietColumn<UsageDetail> { count(L("Cache read"), \.cached, muted: true) }
+  static var kinds: [QuietColumn<UsageDetail>] { [count(L("New input"), \.fresh), count(L("Cache write"), \.writes), count(L("Output"), \.output)] }
+  static var cost: QuietColumn<UsageDetail> {
+    .figure(L("Cost"), width: 84, order: { $0.cost?.doubleValue ?? -1 }) { r in
+      r.uncertain ? Text(L("Not counted")).foregroundStyle(NX.warning) : Text(costText(NXFormat.usd(r.cost), estimated: r.estimated)).fontWeight(.semibold)
+    }
+  }
+
+  /// Missing counts are sorted below every other.
+  private static func count(_ title: String, _ value: @escaping (UsageDetail) -> Int?, muted: Bool = false) -> QuietColumn<UsageDetail> {
+    .figure(title, width: 70, order: { Double(value($0) ?? -1) }) { r in
+      Text(value(r).map { NXFormat.compact(Double($0)) } ?? "—").foregroundStyle(muted ? NX.textSecondary : NX.textPrimary)
+    }
+  }
+}
+
+/// Calls tab: the most recent calls, with filters.
 struct UsageCalls: View {
   let store: LocalUsageStore
   @State private var source: LocalSource?
   @State private var uncertainOnly = false
   @State private var query = ""
-  @State private var sort = [KeyPathComparator(\UsageDetail.time, order: .reverse)]
-  @State private var width: CGFloat = 1000
+  @State private var width: CGFloat = 932
 
   var body: some View {
-    let all = store.snapshot.recent
+    let all = store.snapshot.recent, tools = LocalSource.allCases.filter { s in all.contains { $0.source == s } }
     let rows = all.filter {
-      (source == nil || $0.source == source) && (!uncertainOnly || $0.uncertain)
-        && (query.isEmpty || $0.model.localizedCaseInsensitiveContains(query))
+      (source == nil || $0.source == source) && (!uncertainOnly || $0.uncertain) && (query.isEmpty || $0.model.localizedCaseInsensitiveContains(query))
     }
-    .sorted(using: sort)
-    VStack(alignment: .leading, spacing: NX.Space.m) {
-        FlowLayout(spacing: NX.Space.m) {
-          Picker(L("Source"), selection: $source) {
-            Text(L("All sources")).tag(LocalSource?.none)
-            ForEach(store.snapshot.sources, id: \.self) { Text($0.rawValue).tag(LocalSource?.some($0)) }
+    VStack(alignment: .leading, spacing: NX.Space.s) {
+      SectionTitle(title: L("Latest calls"), detail: rows.count == all.count ? "\(all.count)" : L("%@ of the latest %@ calls", rows.count, all.count)) {
+        HStack(spacing: NX.Space.l) {
+          if uncertainOnly || all.contains(where: \.uncertain) {
+            QuietMenu(title: L("Uncertain"), selection: $uncertainOnly, options: [(false, L("All calls")), (true, L("Uncertain only"))])
           }
-          .fixedSize()
-          Toggle(L("Uncertain only"), isOn: $uncertainOnly).fixedSize()
-          TextField(L("Search model"), text: $query).textFieldStyle(.roundedBorder).frame(width: 180)
-          Text(L("%@ of the latest %@ calls", rows.count, all.count))
-            .font(NX.Font.caption).foregroundStyle(NX.textSecondary).fixedSize()
-            .frame(height: 22)
+          if tools.count > 1 { QuietMenu(title: L("Source"), selection: $source, options: [(nil, L("All sources"))] + tools.map { ($0, $0.rawValue) }) }
+          QuietSearch(prompt: L("Search model"), text: $query)
         }
-        .font(NX.Font.callout)
-        if rows.isEmpty {
-          Text(all.isEmpty ? L("No usage events found. Check access or wait for new records.") : L("No calls match these filters"))
-            .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
-        } else {
-          // A narrow window shows the kinds of tokens as one sum, so that the cost stays in sight.
-          Group {
-            if width >= 860 {
-              Table(rows, sortOrder: $sort) { nameColumns; kindColumns; costAndCaptureColumns }
-            } else {
-              Table(rows, sortOrder: $sort) { nameColumns; sumColumns; costColumn }
-            }
-          }
-          .tableStyle(.inset(alternatesRowBackgrounds: false))
-          .scrollContentBackground(.hidden)
-          .monospacedDigit()
-          .frame(height: CGFloat(rows.count) * 26 + 34)
-          .scrollDisabled(true)
-        }
+      }
+      if rows.isEmpty {
+        Text(all.isEmpty ? L("No usage events found. Check access or wait for new records.") : L("No calls match these filters"))
+          .font(NX.Font.callout).foregroundStyle(NX.textSecondary)
+      } else {
+        // A narrow window shows the kinds of tokens as one sum, so that the cost stays in sight.
+        QuietTable(
+          rows,
+          columns: [time, CallColumn.model(marked: tools.count > 1)] + (width >= 760 ? CallColumn.kinds : [CallColumn.new]) + [CallColumn.cacheRead, CallColumn.cost],
+          sortedBy: L("Time"))
+      }
     }
     .offeredWidth($width)
   }
 
-  private typealias Order = KeyPathComparator<UsageDetail>
-
-  @TableColumnBuilder<UsageDetail, Order> private var nameColumns: some TableColumnContent<UsageDetail, Order> {
-    TableColumn(L("Time"), value: \.time) { r in Text(shortTime(r.time)).help(NXFormat.dateTime(r.time)) }
-      .width(min: 90, ideal: 106)
-    TableColumn(L("Source"), value: \.source.rawValue) { r in
-      HStack(spacing: 6) { SourceSwatch(source: r.source); Text(r.source.rawValue) }
+  /// The newest first, unlike other names.
+  private var time: QuietColumn<UsageDetail> {
+    QuietColumn(title: L("Time"), width: 104, trailing: false, order: .figure { $0.time.timeIntervalSince1970 }, help: \.captured) { r in
+      Text(Calendar.current.isDateInToday(r.time) ? r.time.formatted(.nxDateTime.hour().minute().second()) : r.time.formatted(.nxDateTime.month(.abbreviated).day().hour().minute()))
+        .foregroundStyle(NX.textSecondary)
     }
-    .width(min: 96, ideal: 100)
-    TableColumn(L("Model"), value: \.model) { r in
-      Text(modelName(r.model)).font(NX.Font.mono).truncationMode(.middle).help(r.model)
-    }
-    .width(min: 110, ideal: 128)
-  }
-
-  @TableColumnBuilder<UsageDetail, Order> private var kindColumns: some TableColumnContent<UsageDetail, Order> {
-    TableColumn(L("New input"), value: \.freshSort) { r in count(r.fresh) }.width(min: 44, ideal: 48)
-    TableColumn(L("Cache write"), value: \.writesSort) { r in count(r.writes) }.width(min: 44, ideal: 48)
-    TableColumn(L("Output"), value: \.outputSort) { r in count(r.output) }.width(min: 44, ideal: 48)
-    TableColumn(L("Cache read"), value: \.cachedSort) { r in count(r.cached, muted: true) }.width(min: 48, ideal: 52)
-  }
-
-  @TableColumnBuilder<UsageDetail, Order> private var sumColumns: some TableColumnContent<UsageDetail, Order> {
-    TableColumn(L("New tokens"), value: \.newSort) { r in count(r.newTokens) }.width(min: 60, ideal: 66)
-    TableColumn(L("Cache read"), value: \.cachedSort) { r in count(r.cached, muted: true) }.width(min: 48, ideal: 52)
-  }
-
-  @TableColumnBuilder<UsageDetail, Order> private var costColumn: some TableColumnContent<UsageDetail, Order> {
-    TableColumn(L("Cost"), value: \.costSort) { r in
-      Text(r.uncertain ? L("Not counted") : costText(NXFormat.usd(r.cost), estimated: r.estimated)).fontWeight(.semibold)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-    .width(min: 60, ideal: 66)
-  }
-
-  @TableColumnBuilder<UsageDetail, Order> private var costAndCaptureColumns: some TableColumnContent<UsageDetail, Order> {
-    costColumn
-    TableColumn(L("Capture")) { (r: UsageDetail) in CaptureChip(detail: r) }.width(min: 64, ideal: 68)
-  }
-
-  /// Time only for today, otherwise month, day and time.
-  private func shortTime(_ date: Date) -> String {
-    Calendar.current.isDateInToday(date)
-      ? date.formatted(.nxDateTime.hour().minute().second())
-      : date.formatted(.nxDateTime.month(.abbreviated).day().hour().minute())
-  }
-
-  private func count(_ v: Int?, muted: Bool = false) -> some View {
-    Text(v.map { NXFormat.compact(Double($0)) } ?? "—")
-      .foregroundStyle(muted ? NX.textSecondary : NX.textPrimary)
-      .frame(maxWidth: .infinity, alignment: .trailing)
   }
 }
